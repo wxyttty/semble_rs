@@ -22,14 +22,14 @@ fn get_language(name: &str) -> Option<Language> {
     Some(Language::from(lang_fn))
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Symbol {
     pub name: String,
     pub kind: String,
     pub line: usize,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FileNode {
     pub symbols: Vec<Symbol>,
     pub raw_imports: Vec<String>,
@@ -40,20 +40,20 @@ pub struct FileNode {
     pub source: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct OrphanFile {
     pub file_path: String,
     pub symbols: Vec<Symbol>,
     pub depends_on: Vec<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UnusedSymbol {
     pub file_path: String,
     pub symbol: Symbol,
 }
 
-#[derive(Debug, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct DependencyGraph {
     pub files: HashMap<String, FileNode>,
     #[serde(skip)]
@@ -146,6 +146,10 @@ impl DependencyGraph {
                     .push(fp.clone());
             }
         }
+    }
+
+    pub(crate) fn rebuild_reverse_index(&mut self) {
+        self.build_reverse_index();
     }
 
     pub fn deps(&self, file_path: &str) -> Option<&FileNode> {
@@ -653,10 +657,8 @@ fn extract_php_use(source: &str, node: &Node, imports: &mut Vec<String>) {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if child.kind() == "namespace_use_clause" {
-            if let Some(name) =
-                find_child_by_kind(source, &child, "qualified_name").or_else(|| {
-                    find_child_by_kind(source, &child, "name")
-                })
+            if let Some(name) = find_child_by_kind(source, &child, "qualified_name")
+                .or_else(|| find_child_by_kind(source, &child, "name"))
             {
                 imports.push(name);
             }
@@ -849,7 +851,7 @@ fn symbol_used_in_source(source: &str, name: &str, def_line: usize) -> bool {
     false
 }
 
-fn is_entry_point(file_path: &str) -> bool {
+pub(crate) fn is_entry_point(file_path: &str) -> bool {
     let name = Path::new(file_path)
         .file_name()
         .and_then(|n| n.to_str())
@@ -1148,10 +1150,7 @@ fn emit_dot(title: &str, edges: &[(String, String)], highlight: &[&str]) -> Stri
         nodes.insert(b.clone());
     }
     let mut out = String::new();
-    out.push_str(&format!(
-        "digraph \"{}\" {{\n",
-        title.replace('"', "\\\"")
-    ));
+    out.push_str(&format!("digraph \"{}\" {{\n", title.replace('"', "\\\"")));
     out.push_str("  rankdir=LR;\n");
     out.push_str("  node [shape=box, fontname=\"Helvetica\"];\n");
     let hi: std::collections::HashSet<&str> = highlight.iter().copied().collect();
@@ -1582,7 +1581,10 @@ typealias UserName = String
         let main = graph.files.get("app/main.rb").unwrap();
         let names: Vec<&str> = main.symbols.iter().map(|s| s.name.as_str()).collect();
         assert!(names.contains(&"Greeter"), "missing class: {names:?}");
-        assert!(names.contains(&"standalone"), "missing top-level method: {names:?}");
+        assert!(
+            names.contains(&"standalone"),
+            "missing top-level method: {names:?}"
+        );
         assert_eq!(main.depends_on, vec!["app/helpers.rb".to_string()]);
     }
 
@@ -1601,10 +1603,19 @@ typealias UserName = String
         );
         graph.resolve_dependencies();
 
-        let ctrl = graph.files.get("src/Controller/UserController.php").unwrap();
+        let ctrl = graph
+            .files
+            .get("src/Controller/UserController.php")
+            .unwrap();
         let names: Vec<&str> = ctrl.symbols.iter().map(|s| s.name.as_str()).collect();
-        assert!(names.contains(&"UserController"), "missing class: {names:?}");
-        assert!(names.contains(&"helper"), "missing top-level function: {names:?}");
+        assert!(
+            names.contains(&"UserController"),
+            "missing class: {names:?}"
+        );
+        assert!(
+            names.contains(&"helper"),
+            "missing top-level function: {names:?}"
+        );
     }
 
     #[test]
@@ -1621,6 +1632,9 @@ typealias UserName = String
         let names: Vec<&str> = f.symbols.iter().map(|s| s.name.as_str()).collect();
         assert!(names.contains(&"User"), "missing struct: {names:?}");
         assert!(names.contains(&"Greeter"), "missing class: {names:?}");
-        assert!(names.contains(&"standalone"), "missing top-level func: {names:?}");
+        assert!(
+            names.contains(&"standalone"),
+            "missing top-level func: {names:?}"
+        );
     }
 }

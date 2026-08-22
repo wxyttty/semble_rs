@@ -2,11 +2,12 @@ use anyhow::{Context, Result};
 use model2vec_rs::model::StaticModel;
 use ndarray::{Array1, Array2, Axis};
 
-const DEFAULT_MODEL_NAME: &str = "minishlab/potion-code-16M";
+const DEFAULT_MODEL_NAME: &str = "minishlab/potion-code-16M-v2";
 
 pub struct StaticEncoder {
     model: StaticModel,
     dim: usize,
+    model_id: String,
 }
 
 impl StaticEncoder {
@@ -20,7 +21,15 @@ impl StaticEncoder {
         let model = StaticModel::from_pretrained(&path_or_repo, None, None, None)
             .with_context(|| format!("Failed to load model from {path_or_repo}"))?;
         let dim = model.encode_single("a").len();
-        Ok(Self { model, dim })
+        Ok(Self {
+            model,
+            dim,
+            model_id: path_or_repo,
+        })
+    }
+
+    pub fn model_id(&self) -> &str {
+        &self.model_id
     }
 
     pub fn embedding_dim(&self) -> usize {
@@ -56,6 +65,25 @@ impl SemanticIndex {
             }
         }
         Self { embeddings }
+    }
+
+    pub fn to_rows(&self) -> Vec<Vec<f32>> {
+        self.embeddings
+            .axis_iter(Axis(0))
+            .map(|row| row.to_vec())
+            .collect()
+    }
+
+    pub fn from_rows(rows: Vec<Vec<f32>>) -> anyhow::Result<Self> {
+        let dim = rows.first().map_or(0, Vec::len);
+        if rows.iter().any(|row| row.len() != dim) {
+            anyhow::bail!("cached semantic index rows have inconsistent dimensions");
+        }
+        let flat: Vec<f32> = rows.into_iter().flatten().collect();
+        let embeddings =
+            Array2::from_shape_vec((if dim == 0 { 0 } else { flat.len() / dim }, dim), flat)
+                .context("failed to reshape cached semantic index")?;
+        Ok(Self { embeddings })
     }
 
     pub fn query(

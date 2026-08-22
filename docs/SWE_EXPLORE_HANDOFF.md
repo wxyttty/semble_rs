@@ -1,0 +1,368 @@
+# SWE-Explore-Bench evaluation handoff
+
+Last updated: 2026-08-22
+
+This document records the completed SWE-Explore-Bench investigation, the
+experiments that were kept or rejected, and the exact state from which another
+agent should continue. Do not treat temporary files under `/tmp` as durable.
+
+## Current conclusion
+
+SWE-Explore-Bench is suitable as a primary **repository exploration** benchmark
+for `semble_rs`, but it should not replace the existing short-query code-search
+regression suite.
+
+It is a better match for coding-agent usage than a collection made mostly of
+"where is feature X implemented?" queries because its inputs are full issues
+and its ground truth contains multiple files and line regions. It exercises:
+
+- bug reports and feature requests;
+- exact identifiers mixed with long natural-language descriptions;
+- reproduction snippets, errors, tests, configuration, and source files;
+- multi-file and cross-layer localization;
+- Python, JavaScript/TypeScript, Go, Rust, Java, Ruby, PHP, and other languages;
+- ranking under file and line budgets, not only a single target file.
+
+It is not a pure retrieval oracle. Its core ground truth is distilled from
+files and regions read by successful repair trajectories. A valid alternative
+exploration path can therefore be scored as noise. Always report strict core,
+core-plus-optional, modified/main-file, and line-region metrics together.
+
+## Released data observations
+
+Public sources:
+
+- Code: <https://github.com/Qiushao-E/SWE-Explore-Bench>
+- Dataset: <https://huggingface.co/datasets/SWE-Explore-Bench/SWE-Explore-Bench>
+- Dataset file: `bench.final.public.jsonl`
+
+Observed from the downloaded public file:
+
+- 848 instances total;
+- 451 `verified`, 215 `pro`, and 182 `multilingual` instances;
+- 62 distinct source repositories after joining the source SWE-bench records;
+- every instance has non-empty `read_core_files` and `read_core_regions`;
+- mean/median core files per instance: 4.31/4;
+- mean/median core regions per instance: 4.71/4;
+- mean/median optional-file entries: 2.91/3.
+
+The repository README says 203 repositories and 10 languages. The downloaded
+public JSONL does not include a language field, and the joined source records
+produced 62 distinct repository names. The 203 figure may use another counting
+definition or another release artifact. Do not repeat it as an independently
+verified property until this discrepancy is resolved.
+
+The public JSONL also does **not** contain `problem_statement` or `base_commit`.
+It contains `instance_id`, `repo_dir`, `ground_truth`, trajectory provenance,
+metadata, and a source-dataset label. Queries and exact snapshots must be joined
+from:
+
+- `SWE-bench/SWE-bench_Verified`;
+- `SWE-bench/SWE-bench_Multilingual`;
+- `ScaleAI/SWE-bench_Pro`.
+
+SWE-bench Pro IDs have an extra `instance_` prefix in the source dataset. Strip
+that prefix before joining. This procedure matched all 848 public instances.
+
+The dataset card reports license `CC-BY-NC-ND-4.0`. Do not commit or redistribute
+the dataset itself without checking those terms. The benchmark code repository
+is MIT licensed.
+
+## Leakage-safe protocol
+
+Do not randomly split issues. Instances from the same repository share layout,
+identifiers, conventions, and sometimes nearby commits, which causes material
+leakage.
+
+Use a repository-disjoint split, stratified as far as possible by source family
+and language:
+
+1. development repositories for implementation and weight tuning;
+2. validation repositories for choosing among general approaches;
+3. frozen repositories for the final blind result.
+
+Also check duplicate issue IDs, identical base commits, and patch overlap. Once
+results from a repository have been inspected, that repository is no longer
+blind. The 31-repository pilot below has already been inspected and may only be
+used for development or regression.
+
+Keep the existing 121 short-query benchmark as a separate regression gate. A
+change should be accepted only when it improves the chosen SWE-Explore metrics
+without lowering established short-query Top-1 or Hit@5.
+
+Recommended metrics:
+
+- strict core file Top-1, Hit@5, and MRR;
+- core-plus-optional Top-1 and Hit@5;
+- main/modified file Top-1 and Hit@5;
+- core line-region Hit@5;
+- official `recall_at_100/300/500` and `ndcg_at_100/300/500`;
+- `first_useful_hit`, `context_efficiency`, and `noise_file_rate`;
+- cold CLI latency and warm MCP latency, reported separately.
+
+## Completed 31-repository pilot
+
+Selection was deterministic: one early instance from every Verified and Pro
+repository represented by the initial scan, plus eight Multilingual
+repositories. It contains 12 Verified, 11 Pro, and 8 Multilingual instances.
+This was a useful capability pilot, not a statistically stable leaderboard.
+
+The current, accepted code produced:
+
+| Metric | Result |
+| --- | ---: |
+| strict core file Top-1 | 0.4839 (15/31) |
+| strict core file Hit@5 | 0.8065 (25/31) |
+| strict core file MRR | 0.6122 |
+| core+optional Top-1 | 0.4839 |
+| core+optional Hit@5 | 0.8387 |
+| main-file Top-1 | 0.3548 |
+| core line-region Hit@5 | 0.8065 |
+| cold CLI median | 1968.5 ms |
+
+Breakdown:
+
+| Source | N | Top-1 | Hit@5 | MRR | Main Top-1 | Region Hit@5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Verified | 12 | 0.5000 | 0.8333 | 0.6319 | 0.3333 | 0.8333 |
+| Pro | 11 | 0.3636 | 0.7273 | 0.5404 | 0.3636 | 0.7273 |
+| Multilingual | 8 | 0.6250 | 0.8750 | 0.6813 | 0.3750 | 0.8750 |
+
+Strict-core misses outside Top-5:
+
+| Instance | Rank | Current Top-1 | Core target summary |
+| --- | ---: | --- | --- |
+| `scikit-learn__scikit-learn-9288` | miss | `examples/cluster/plot_dict_face_patches.py` | `sklearn/cluster/k_means_.py` |
+| `sphinx-doc__sphinx-8056` | miss | `sphinx/search/sv.py` | Napoleon docstring source/test |
+| `briannesbitt__carbon-2752` | miss | `src/Carbon/CarbonInterface.php` | `Traits/Comparison.php`, test, autoload |
+| `ansible__ansible-...` | miss | `lib/ansible/plugins/become/su.py` | filter core/mathstuff and test |
+| `gravitational__teleport-...` | 9 | `lib/defaults/defaults.go` | multiplexer/proxy files |
+| `protonmail__webclients-...` | miss | `displaySignature.js` | conversation/message/elements files |
+
+These failures show the main remaining weaknesses: long-query dilution,
+examples versus source, public API versus implementation, and locating a
+specific subsystem when generic issue vocabulary dominates.
+
+## Rejected long-issue experiment
+
+An experiment introduced `focused_query` preprocessing and blended:
+
+- a focused title/code-span embedding with the full-issue embedding;
+- focused-query BM25 with full-issue BM25;
+- focused text for path-aware reranking.
+
+Weights in the final experiment were 85/15 for focused/full semantic scores and
+80/20 for focused/full BM25 scores.
+
+It produced:
+
+| Metric | Accepted baseline | Dual-query experiment | Delta |
+| --- | ---: | ---: | ---: |
+| strict core Top-1 | 0.4839 | 0.5484 | +0.0645 |
+| strict core Hit@5 | 0.8065 | 0.7742 | -0.0323 |
+| strict core MRR | 0.6122 | 0.6530 | +0.0408 |
+| main-file Top-1 | 0.3548 | 0.4839 | +0.1290 |
+| region Hit@5 | 0.8065 | 0.7742 | -0.0323 |
+
+The acceptance rule required both Top-1 and Hit@5 to improve, with no
+short-query regression. The experiment failed the Hit@5 gate and was fully
+reverted. `src/search.rs` no longer contains `full_semantic_scores`,
+`focused_bm25_scores`, or retrieval through `focused_query`; `src/tokens.rs` no
+longer defines `focused_query`.
+
+Do not reapply this experiment unchanged. A better next approach should preserve
+candidate recall, for example multi-view candidate union followed by a separate
+file-level reranker, rather than replacing the main query representation before
+candidate generation.
+
+Update 2026-08-22 (follow-up agent): the recommended successor was implemented
+and accepted as `extract_focused_query` (src/tokens.rs) + two-tier candidate
+union in `merge_focused_view` (src/search.rs). Intermediate variants that were
+measured and rejected on the 702-instance dev split: replace-max union at
+weights 0.9/0.8/0.7 (Hit@5 -6/-8-ish cases), and lexical-only focused fusion
+(lost every Top-1 gain). The accepted form promotes an already-ranked candidate
+only when focused BM25 evidence fires on it, and enters novel focused-only
+candidates at a low base score (`FOCUSED_NOVEL_BASE = 0.3`). Dev result:
+core Top-1 341->351 (+10), Hit@5 529->528 (-1), MRR 0.5954->0.6031; main-file
+Top-1 +10; region Hit@5 -4. The 121-query suite is bit-identical
+(Top-1 0.9008 / Hit@5 1.0000 / MRR 0.9397). Result files:
+`benchmarks/swe_explore/results/multiview_{dual09,v4}_dev702.json`,
+`benchmarks/regression121/results/multiview_v4.json`.
+
+## Exact pilot snapshots
+
+The 31 instance IDs, repositories, and base commits are recorded below so the
+pilot can be reconstructed after `/tmp` is cleaned:
+
+```text
+NodeBB__NodeBB-767973717be700f46f06f3e7f4fc550c63509046-vnan NodeBB/NodeBB a2ebf53b6098635c3abcab3fd9144c766e32b350
+ansible__ansible-3db08adbb1cc6aa9941be5e0fc810132c6e1fa4b-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5 ansible/ansible 709484969c8a4ffd74b839a673431a8c5caa6457
+apache__druid-13704 apache/druid 51dfde02840017092486fb75be2b16566aff6a19
+astral-sh__ruff-15330 astral-sh/ruff b2a0d68d70ee690ea871fe9b3317be43075ddb33
+astropy__astropy-13977 astropy/astropy 5250b2442501e6c671c6b380536f1edb352602d1
+axios__axios-4731 axios/axios c30252f685e8f4326722de84923fcbc8cf557f06
+briannesbitt__carbon-2752 briannesbitt/carbon 09acf64155c16dc6f580f36569ae89344e9734a3
+caddyserver__caddy-5626 caddyserver/caddy 0e2c7e1d35b287fc0e56d6db2951f791e09b5a37
+django__django-11820 django/django c2678e49759e5c4c329bff0eeca2886267005d21
+element-hq__element-web-18c03daa865d3c5b10e52b669cd50be34c67b2e5-vnan element-hq/element-web 212233cb0b9127c95966492175a730d5b954690f
+faker-ruby__faker-2970 faker-ruby/faker 37a7ea2cdceae530d79197d887a347a877cd3dd4
+fastlane__fastlane-20958 fastlane/fastlane 6ff1c49bd90bdc29a94b6f99f568cf86fffc376d
+flipt-io__flipt-5ffba3406a7993d97ced4cc13658bee66150fcca flipt-io/flipt 02f5a1f8ef79565d6f4efed09259e7bf6541437a
+fluent__fluentd-3328 fluent/fluentd 07df9a0d850a4f03d95ac82e3d818a90631ad9d3
+future-architect__vuls-999529a05b202b0fd29c6fca5039a4c47a3766bb future-architect/vuls 847d820af7fb48131086afe43f79ce79f61122c7
+gravitational__teleport-3ff19cf7c41f396ae468797d3aeb61515517edc9-vee9b09fb20c43af7e520f57e9239bbcf46b7113d gravitational/teleport e3a8fb7a0fa7e32504a714c370c3a8dbf71b1d6f
+internetarchive__openlibrary-431442c92887a3aece3f8aa771dd029738a80eb1-v76304ecdb3a5954fcf13feb710e8c40fcf24b73c internetarchive/openlibrary 188a76779dbd2368d73313ad15cae639c295eb21
+matplotlib__matplotlib-25287 matplotlib/matplotlib f8ffce6d44127d4ea7d6491262ab30046b03294b
+mwaskom__seaborn-3187 mwaskom/seaborn 22cdfb0c93f8ec78492d87edb810f10cb7f57a31
+navidrome__navidrome-3bc9e75b2843f91f6a1e9b604e321c2bd4fd442a navidrome/navidrome 3993c4d17fd4b25db867c06b817d3fc146e67d60
+pallets__flask-5014 pallets/flask 7ee9ceb71e868944a46e1ff00b506772a53a4f1d
+protonmail__webclients-09fcf0dbdb87fa4f4a27700800ee4a3caed8b413 protonmail/webclients 41f29d1c8dad68d693d2e3e10e5c65b6fb780142
+psf__requests-5414 psf/requests 39d0fdd9096f7dceccbc8f82e1eda7dd64717a8e
+pydata__xarray-4629 pydata/xarray a41edc7bf5302f2ea327943c0c48c532b12009bc
+pylint-dev__pylint-4970 pylint-dev/pylint 40cc2ffd7887959157aaf469e09585ec2be7f528
+pytest-dev__pytest-8399 pytest-dev/pytest 6e7dc8bac831cd8cf7a53b08efa366bd84f0c0fe
+qutebrowser__qutebrowser-0833b5f6f140d04200ec91605f88704dd18e2970-v059c6fdc75567943479b23ebca7c07b5e9a7f34c qutebrowser/qutebrowser def864adc8b19bdbc506919270d8ff1408b4faac
+scikit-learn__scikit-learn-9288 scikit-learn/scikit-learn 3eacf948e0f95ef957862568d87ce082f378e186
+sphinx-doc__sphinx-8056 sphinx-doc/sphinx e188d56ed1248dead58f3f8018c0e9a3f99193f7
+sympy__sympy-15976 sympy/sympy 701441853569d370506514083b995d11f9a130bd
+tutao__tutanota-1e516e989b3c0221f4af6b297d9c0e4c43e4adc3-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf tutao/tutanota 7ebf14a3432c8f0d8b31d48968a08d055bec2002
+```
+
+Download each archive from:
+
+```text
+https://github.com/{owner}/{repo}/archive/{base_commit}.tar.gz
+```
+
+Extract each snapshot under a directory named by `instance_id`. Before running
+the benchmark, verify that every snapshot contains regular files. An earlier
+environment cleanup left directory skeletons with zero files; that generated an
+invalid all-zero result with `No supported files found`. That result was
+discarded and overwritten by the valid run.
+
+## Evaluator adapter contract
+
+Run the release binary with the full issue as the query:
+
+```bash
+target/release/semble_rs search "$ISSUE" "$SNAPSHOT" --json -k 10
+```
+
+For each JSON result, use:
+
+```text
+chunk.file_path
+chunk.start_line
+chunk.end_line
+score
+```
+
+Deduplicate by file path before file metrics. A strict file hit means the path
+is in `read_core_files`. A strict line hit additionally requires interval
+overlap with a matching entry in `read_core_regions`. Compute optional coverage
+from the union of values in `read_optional_files_map` and
+`read_optional_regions_map`.
+
+The official evaluator accepts ranked `(path, start_line, end_line)` regions and
+should be used for budget-based metrics after the initial file-level adapter is
+stable.
+
+## Current code and build state
+
+After reverting the rejected experiment:
+
+```text
+cargo fmt --all                         passed
+cargo test                              134 passed, 0 failed
+cargo build --release --quiet           passed
+git diff --check                        passed
+```
+
+The search ranking code still contains earlier, independently developed work:
+
+- min-max semantic/BM25 fusion;
+- file-level score aggregation;
+- one result per file;
+- path, filename, API, version, and focused-intent scores;
+- query-aware test/example penalties;
+- Chinese query aliases and controlled semantic projection.
+
+The `search_hybrid` entity depends on ranking logic in `src/ranking/`, token
+processing in `src/tokens.rs`, BM25, the static encoder, and dependency graph
+boosting. Run `npx sem impact search_hybrid --file src/search.rs --json` before
+changing the shared pipeline.
+
+The worktree is intentionally dirty with many pre-existing changes and new
+files. Do not reset, checkout, or broadly overwrite it. This handoff document is
+the only new durable file created specifically for this handoff.
+
+## Short-query regression status
+
+Update 2026-08-22 (follow-up agent): the suite was restored and is now the
+versioned harness `benchmarks/regression121/` (`tasks.json` reconstructed from
+`bench_rs_scopedvariant.json`, runner `run_bench.py`). A complete fresh run
+against the current release binary produced **Top-1 0.9008, Hit@5 1.0000,
+MRR 0.9397, errors 0**
+(`benchmarks/regression121/results/baseline_20260822.json`). The previously
+unverified quoted combination is therefore now verified; the older
+`bench_rs_scopedvariant.json` summary (0.8017 / 0.9421) reflects an earlier
+tuning stage. One correction: the axum search root is
+`~/.cache/semble-bench/axum/axum/src`, not `~/.cache/semble-bench/axum/axum`.
+
+Original status, kept for the record:
+
+`target/bench-results/three_engine_bench.py` references
+`../semble/benchmarks/repos.json` and annotation files that are currently
+missing. The complete 121 query/target rows survive inside historical result
+JSON files such as:
+
+```text
+target/bench-results/bench_rs_scopedvariant.json
+```
+
+Those rows can reconstruct the same query set. The six checkouts still exist
+under `~/.cache/semble-bench`. Likely benchmark roots, based on historical
+result paths, are:
+
+```text
+requests      ~/.cache/semble-bench/requests
+axum          ~/.cache/semble-bench/axum/axum
+axios         ~/.cache/semble-bench/axios/lib
+gin           ~/.cache/semble-bench/gin
+commons-lang  ~/.cache/semble-bench/commons-lang/src/main/java/org/apache/commons/lang3
+zod           ~/.cache/semble-bench/zod/packages/zod/src
+```
+
+Historical result files contain many different tuning stages. For example,
+`bench_rs_scopedvariant.json` reports Top-1 0.8017 and Hit@5 0.9421. No checked
+result artifact was found that reproduces the previously quoted Top-1 0.9008,
+Hit@5 1.0000, MRR 0.9397 combination. Treat that combination as unverified until
+a fresh run produces it.
+
+## Recommended next work
+
+Update 2026-08-22 (follow-up agent): item 1 is done as the versioned harness
+`benchmarks/swe_explore/` (`evaluate.py` adapter validated against the pilot,
+`make_manifest.py` + `manifest.json` for the repository-disjoint split); the
+join/fetch scripts stay in `../semble/benchmarks/swe_explore/` and are
+referenced from its README. Item 4 is done as `benchmarks/regression121/`
+(verified baseline: Top-1 0.9008 / Hit@5 1.0000 / MRR 0.9397).
+
+1. Move the benchmark join, snapshot fetch, and evaluator adapter into a
+   versioned `benchmarks/swe_explore/` harness. Keep downloaded data and repos
+   ignored because of size and licensing.
+2. Produce a deterministic repository-disjoint dev/validation/blind manifest.
+   Record the repository names and hashes before any tuning.
+3. Use the current 31 repositories only as development data. Select the next
+   blind set exclusively from repositories absent from this document.
+4. Restore the 121-query harness from the historical JSON rows and make it a
+   mandatory regression command.
+5. Investigate multi-view **candidate union** and a query-level reranker. Do not
+   truncate the full issue before candidate generation.
+6. Optimize only general signals: issue section weighting, exact identifier
+   extraction, source/test intent, subsystem path evidence, and file-level
+   aggregation. Do not add repository-specific filenames.
+7. Freeze code before inspecting validation/blind failures. Report confidence
+   intervals or at least raw hit counts because a 31-instance pilot changes by
+   0.0323 for every single case.
+

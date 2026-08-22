@@ -3,23 +3,75 @@ use std::collections::HashMap;
 use crate::bm25::Bm25Index;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
-use crate::ranking::{apply_query_boost, boost_multi_chunk_files, rerank_topk, resolve_alpha};
-use crate::tokens::tokenize;
+use crate::ranking::boosting::is_symbol_query;
+use crate::ranking::{
+    action_filename_path_scores, aggregate_file_scores, api_intent_path_score, apply_query_boost,
+    default_transform_path_score, file_path_scores, file_version_scores, filename_path_scores,
+    focused_intent_path_score, identifier_path_score, language_path_score,
+    module_overview_path_score, rerank_topk, resolve_alpha, version_variant_path_score,
+};
+use crate::tokens::{
+    contains_cjk, extract_focused_query, is_architecture_query, semantic_query, tokenize_query,
+};
 use crate::types::{Chunk, MatchLine, SearchResult};
 
-const RRF_K: f64 = 60.0;
 const MIN_SCORE_RATIO: f64 = 0.12;
+const PATH_SCORE_WEIGHT: f64 = 0.45;
+const ARCHITECTURE_PATH_SCORE_WEIGHT: f64 = 0.6;
+const API_INTENT_PATH_WEIGHT: f64 = 1.0;
+const IDENTIFIER_PATH_WEIGHT: f64 = 0.65;
+const LANGUAGE_PATH_WEIGHT: f64 = 0.55;
+const FILENAME_PATH_WEIGHT: f64 = 0.9;
+const ACTION_FILENAME_PATH_WEIGHT: f64 = 0.8;
+const MODULE_OVERVIEW_PATH_WEIGHT: f64 = 1.0;
+const DEFAULT_TRANSFORM_PATH_WEIGHT: f64 = 0.85;
+const FOCUSED_INTENT_PATH_WEIGHT: f64 = 1.05;
+const VERSION_PATH_WEIGHT: f64 = 0.25;
+const VERSION_VARIANT_PATH_WEIGHT: f64 = 0.75;
+// Multi-view candidate union: focused-view scores are union-maxed into the
+// full-issue scores below this cap so the full view always wins ties and the
+// focused view can only promote candidates, never replace the main ranking.
+const FOCUSED_VIEW_WEIGHT: f64 = 0.9;
+// Novel focused-only candidates join the pool for recall but must not carry
+// enough score to displace full-view rankings by themselves; per-view min-max
+// normalization otherwise forces the focused view's best match to the cap
+// even when its absolute similarity is poor.
+const FOCUSED_NOVEL_BASE: f64 = 0.3;
 
-fn rrf_scores(scores: &HashMap<usize, f64>) -> HashMap<usize, f64> {
+fn path_score_weight(query: &str) -> f64 {
+    let lower = query.to_ascii_lowercase();
+    let diagnostic = [
+        "failed",
+        "failure",
+        "error",
+        "not found",
+        "unknown",
+        "must not",
+        "cannot",
+        "can't",
+    ];
+    if diagnostic.iter().any(|term| lower.contains(term)) {
+        0.0
+    } else if !contains_cjk(query) && is_architecture_query(query) {
+        ARCHITECTURE_PATH_SCORE_WEIGHT
+    } else {
+        PATH_SCORE_WEIGHT
+    }
+}
+
+fn normalize_scores(scores: &HashMap<usize, f64>) -> HashMap<usize, f64> {
     if scores.is_empty() {
         return HashMap::new();
     }
-    let mut ranked: Vec<(usize, f64)> = scores.iter().map(|(&k, &v)| (k, v)).collect();
-    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    ranked
+    let low = scores.values().copied().fold(f64::INFINITY, f64::min);
+    let high = scores.values().copied().fold(f64::NEG_INFINITY, f64::max);
+    if high <= low {
+        return scores.keys().map(|&idx| (idx, 1.0)).collect();
+    }
+    let span = high - low;
+    scores
         .iter()
-        .enumerate()
-        .map(|(rank, &(idx, _))| (idx, 1.0 / (RRF_K + rank as f64 + 1.0)))
+        .map(|(&idx, &score)| (idx, (score - low) / span))
         .collect()
 }
 
@@ -32,6 +84,31 @@ fn selector_to_mask(selector: Option<&[usize]>, size: usize) -> Option<Vec<bool>
         }
     }
     Some(mask)
+}
+
+fn expand_query_tokens(tokens: &[String]) -> Vec<String> {
+    let mut expanded = tokens.to_vec();
+    for token in tokens {
+        let candidate = if let Some(stem) = token.strip_suffix("ing") {
+            Some(format!("{stem}e"))
+        } else if let Some(stem) = token.strip_suffix("ation") {
+            Some(format!("{stem}ate"))
+        } else if let Some(stem) = token.strip_suffix("tion") {
+            Some(format!("{stem}te"))
+        } else if let Some(stem) = token.strip_suffix("ies") {
+            Some(format!("{stem}y"))
+        } else if token.len() > 4 {
+            token.strip_suffix('s').map(str::to_string)
+        } else {
+            None
+        };
+        if let Some(candidate) = candidate {
+            if candidate.len() >= 3 && !expanded.contains(&candidate) {
+                expanded.push(candidate);
+            }
+        }
+    }
+    expanded
 }
 
 fn find_match_lines(chunk: &Chunk, query: &str) -> Vec<MatchLine> {
@@ -157,7 +234,7 @@ pub fn search_bm25(
     top_k: usize,
     selector: Option<&[usize]>,
 ) -> Vec<SearchResult> {
-    let tokens = tokenize(query);
+    let tokens = expand_query_tokens(&tokenize_query(query));
     if tokens.is_empty() {
         return Vec::new();
     }
@@ -188,7 +265,94 @@ pub fn search_bm25(
     filter_low_scores(results)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_messages_disable_path_scoring() {
+        assert_eq!(path_score_weight("request failed with unknown field"), 0.0);
+    }
+
+    #[test]
+    fn exception_concepts_keep_path_scoring() {
+        assert_eq!(
+            path_score_weight("argument validation helpers and exception rules"),
+            PATH_SCORE_WEIGHT
+        );
+    }
+
+    #[test]
+    fn mixed_chinese_questions_keep_balanced_path_scoring() {
+        assert_eq!(
+            path_score_weight("search \u{5982}\u{4f55}\u{5904}\u{7406}"),
+            PATH_SCORE_WEIGHT
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
+/// Fuse the focused view (title + code spans + identifiers) into the combined
+/// chunk scores with the same alpha weighting, then union-max so candidates
+/// found by either view are all retained (recall-preserving, per the handoff
+/// note: never replace the full-issue query before candidate generation).
+#[allow(clippy::too_many_arguments)]
+fn merge_focused_view(
+    combined: &mut HashMap<usize, f64>,
+    focused: &str,
+    encoder: &StaticEncoder,
+    semantic_index: &SemanticIndex,
+    bm25_index: &Bm25Index,
+    chunks: &[Chunk],
+    selector: Option<&[usize]>,
+    candidate_count: usize,
+    alpha_weight: f64,
+) {
+    let mut semantic_scores: HashMap<usize, f64> = HashMap::new();
+    if let Ok(embedding) = encoder.encode_single(&semantic_query(focused)) {
+        for (idx, dist) in semantic_index.query(&embedding, candidate_count, selector) {
+            semantic_scores.insert(idx, (1.0 - dist) as f64);
+        }
+    }
+    let mut bm25_scores: HashMap<usize, f64> = HashMap::new();
+    let tokens = expand_query_tokens(&tokenize_query(focused));
+    if !tokens.is_empty() {
+        let mask = selector_to_mask(selector, chunks.len());
+        let raw_scores = bm25_index.get_scores(&tokens, mask.as_deref());
+        for (i, &score) in raw_scores.iter().enumerate().filter(|(_, &s)| s > 0.0) {
+            bm25_scores.insert(i, score as f64);
+        }
+    }
+    let norm_semantic = normalize_scores(&semantic_scores);
+    let norm_bm25 = normalize_scores(&bm25_scores);
+    let indices: std::collections::HashSet<usize> = norm_semantic
+        .keys()
+        .chain(norm_bm25.keys())
+        .copied()
+        .collect();
+    for idx in indices {
+        let sem = norm_semantic.get(&idx).copied().unwrap_or(0.0);
+        let lex = norm_bm25.get(&idx).copied().unwrap_or(0.0);
+        let focused_score = alpha_weight * sem + (1.0 - alpha_weight) * lex;
+        match combined.get(&idx) {
+            Some(&full_score) => {
+                // Promote an already-ranked candidate only when the focused
+                // view's lexical evidence actually fires on it; semantic-only
+                // warmth is too weak a reason to displace stable Top-5 ranks.
+                if lex > 0.0 {
+                    let promoted = focused_score * FOCUSED_VIEW_WEIGHT;
+                    if promoted > full_score {
+                        combined.insert(idx, promoted);
+                    }
+                }
+            }
+            None => {
+                combined.insert(idx, focused_score * FOCUSED_NOVEL_BASE);
+            }
+        }
+    }
+}
+
 pub fn search_hybrid(
     query: &str,
     encoder: &StaticEncoder,
@@ -201,9 +365,13 @@ pub fn search_hybrid(
     graph: Option<&DependencyGraph>,
 ) -> Vec<SearchResult> {
     let alpha_weight = resolve_alpha(query, alpha);
-    let candidate_count = top_k * 5;
+    // Keep a wider candidate pool than the final result count.  A file may
+    // have many chunks, and a narrow chunk-level pool can exclude the only
+    // relevant chunk before file-level reranking has a chance to select it.
+    let candidate_count = top_k.saturating_mul(10).max(200);
 
-    let query_embedding = match encoder.encode_single(query) {
+    let semantic_text = semantic_query(query);
+    let query_embedding = match encoder.encode_single(&semantic_text) {
         Ok(e) => e,
         Err(_) => {
             return search_bm25(query, bm25_index, chunks, top_k, selector);
@@ -214,8 +382,7 @@ pub fn search_hybrid(
         .iter()
         .map(|&(idx, dist)| (idx, (1.0 - dist) as f64))
         .collect();
-
-    let tokens = tokenize(query);
+    let tokens = expand_query_tokens(&tokenize_query(query));
     let bm25_scores: HashMap<usize, f64> = if !tokens.is_empty() {
         let mask = selector_to_mask(selector, chunks.len());
         let raw_scores = bm25_index.get_scores(&tokens, mask.as_deref());
@@ -232,8 +399,8 @@ pub fn search_hybrid(
         HashMap::new()
     };
 
-    let norm_semantic = rrf_scores(&semantic_scores);
-    let norm_bm25 = rrf_scores(&bm25_scores);
+    let norm_semantic = normalize_scores(&semantic_scores);
+    let norm_bm25 = normalize_scores(&bm25_scores);
 
     let all_indices: std::collections::HashSet<usize> = norm_semantic
         .keys()
@@ -246,16 +413,100 @@ pub fn search_hybrid(
         let bm = norm_bm25.get(&idx).copied().unwrap_or(0.0);
         combined.insert(idx, alpha_weight * sem + (1.0 - alpha_weight) * bm);
     }
+    if let Some(focused) = extract_focused_query(query) {
+        merge_focused_view(
+            &mut combined,
+            &focused,
+            encoder,
+            semantic_index,
+            bm25_index,
+            chunks,
+            selector,
+            candidate_count,
+            alpha_weight,
+        );
+    }
 
-    boost_multi_chunk_files(&mut combined, chunks);
-    apply_query_boost(&mut combined, query, chunks);
-    boost_sibling_chunks(&mut combined, chunks, query);
+    // Use the controlled projection only for whitespace-based candidate
+    // boosts. BM25, path scoring, and displayed match lines retain the user's
+    // original query so translation cannot erase exact lexical evidence.
+    let ranking_query = semantic_text;
+    apply_query_boost(&mut combined, &ranking_query, chunks);
+    boost_sibling_chunks(&mut combined, chunks, &ranking_query);
 
     if let Some(g) = graph {
         boost_from_graph(&mut combined, chunks, g);
     }
 
-    let ranked = rerank_topk(&combined, chunks, top_k, alpha_weight < 1.0);
+    let aggregated = aggregate_file_scores(&combined, chunks);
+    let best_aggregate = aggregated.values().copied().fold(0.0, f64::max);
+    let path_scores = if is_symbol_query(query) {
+        HashMap::new()
+    } else {
+        file_path_scores(query, chunks)
+    };
+    let path_weight = path_score_weight(query);
+    let version_scores = file_version_scores(query, chunks);
+    let candidate_paths = aggregated
+        .keys()
+        .map(|&idx| chunks[idx].file_path.as_str())
+        .collect::<Vec<_>>();
+    let filename_scores = filename_path_scores(query, &candidate_paths);
+    let action_filename_scores = action_filename_path_scores(query, &candidate_paths);
+    let combined: HashMap<usize, f64> = aggregated
+        .into_iter()
+        .map(|(idx, score)| {
+            let evidence = if best_aggregate > 0.0 {
+                score / best_aggregate
+            } else {
+                0.0
+            };
+            let path_score = path_scores
+                .get(chunks[idx].file_path.as_str())
+                .copied()
+                .unwrap_or(0.0);
+            let api_path_score = api_intent_path_score(query, &chunks[idx].file_path);
+            let identifier_score = identifier_path_score(query, &chunks[idx].file_path);
+            let language_score = language_path_score(query, &chunks[idx].file_path);
+            let filename_score = filename_scores
+                .get(chunks[idx].file_path.as_str())
+                .copied()
+                .unwrap_or(0.0);
+            let action_filename_score = action_filename_scores
+                .get(chunks[idx].file_path.as_str())
+                .copied()
+                .unwrap_or(0.0);
+            let module_overview_score = module_overview_path_score(query, &chunks[idx].file_path);
+            let default_transform_score =
+                default_transform_path_score(query, &chunks[idx].file_path);
+            let focused_intent_score = focused_intent_path_score(query, &chunks[idx].file_path);
+            let version_score = version_scores
+                .get(chunks[idx].file_path.as_str())
+                .copied()
+                .unwrap_or(0.0);
+            let variant_score = version_variant_path_score(
+                query,
+                &chunks[idx].file_path,
+                !version_scores.is_empty(),
+            );
+            (
+                idx,
+                evidence
+                    + path_weight * path_score
+                    + API_INTENT_PATH_WEIGHT * api_path_score
+                    + IDENTIFIER_PATH_WEIGHT * identifier_score
+                    + LANGUAGE_PATH_WEIGHT * language_score
+                    + FILENAME_PATH_WEIGHT * filename_score
+                    + ACTION_FILENAME_PATH_WEIGHT * action_filename_score
+                    + MODULE_OVERVIEW_PATH_WEIGHT * module_overview_score
+                    + DEFAULT_TRANSFORM_PATH_WEIGHT * default_transform_score
+                    + FOCUSED_INTENT_PATH_WEIGHT * focused_intent_score
+                    + VERSION_PATH_WEIGHT * version_score
+                    + VERSION_VARIANT_PATH_WEIGHT * variant_score,
+            )
+        })
+        .collect();
+    let ranked = rerank_topk(&combined, chunks, top_k, alpha_weight < 1.0, query);
 
     let results: Vec<SearchResult> = ranked
         .into_iter()

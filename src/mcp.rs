@@ -1,0 +1,365 @@
+//! Minimal MCP stdio server for agent integrations.
+//!
+//! The server keeps indexes alive for the lifetime of the process. This is
+//! important for MCP clients, which issue many searches over one session.
+
+use std::collections::HashMap;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use std::time::UNIX_EPOCH;
+
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+
+use crate::encoder::StaticEncoder;
+use crate::index::SembleIndex;
+use crate::telemetry::{record_feedback, record_search};
+use crate::utils::{is_git_url, resolve_chunk};
+
+struct ServerState {
+    indexes: HashMap<String, CacheEntry>,
+    model: Option<String>,
+    include_text_files: bool,
+}
+
+struct CacheEntry {
+    index: SembleIndex,
+    stamp: Option<RepoStamp>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct RepoStamp {
+    files: Vec<(PathBuf, u64, u128)>,
+    directories: Vec<(PathBuf, u128)>,
+}
+
+fn modified_nanos(path: &Path) -> Option<u128> {
+    path.metadata()
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_nanos())
+}
+
+impl RepoStamp {
+    fn capture(root: &Path, index: &SembleIndex) -> Option<Self> {
+        let root = root.canonicalize().ok()?;
+        let mut paths: Vec<PathBuf> = index
+            .chunks()
+            .iter()
+            .map(|chunk| root.join(&chunk.file_path))
+            .collect();
+        paths.sort();
+        paths.dedup();
+
+        let mut files = Vec::with_capacity(paths.len());
+        let mut directories = vec![root.clone()];
+        for path in paths {
+            let metadata = path.metadata().ok()?;
+            files.push((path.clone(), metadata.len(), modified_nanos(&path)?));
+            if let Some(parent) = path.parent() {
+                directories.push(parent.to_path_buf());
+            }
+        }
+        directories.sort();
+        directories.dedup();
+        let directories = directories
+            .into_iter()
+            .map(|path| modified_nanos(&path).map(|modified| (path, modified)))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { files, directories })
+    }
+
+    fn is_current(&self) -> bool {
+        self.files.iter().all(|(path, len, modified)| {
+            path.metadata().is_ok_and(|metadata| metadata.len() == *len)
+                && modified_nanos(path) == Some(*modified)
+        }) && self
+            .directories
+            .iter()
+            .all(|(path, modified)| modified_nanos(path) == Some(*modified))
+    }
+}
+
+impl ServerState {
+    fn new(model: Option<String>, include_text_files: bool) -> Self {
+        Self {
+            indexes: HashMap::new(),
+            model,
+            include_text_files,
+        }
+    }
+
+    fn index(&mut self, repo: &str, include_text_files: bool) -> Result<&SembleIndex> {
+        let cache_key = format!("{repo}\0{include_text_files}");
+        let stale = self.indexes.get(&cache_key).is_some_and(|entry| {
+            entry
+                .stamp
+                .as_ref()
+                .is_some_and(|stamp| !stamp.is_current())
+        });
+        if stale {
+            self.indexes.remove(&cache_key);
+        }
+        if !self.indexes.contains_key(&cache_key) {
+            if is_git_url(repo) && !repo.starts_with("https://") && !repo.starts_with("http://") {
+                anyhow::bail!("only http(s) git URLs are accepted by MCP");
+            }
+            let encoder = self
+                .model
+                .as_deref()
+                .map(|model| StaticEncoder::load(Some(model)))
+                .transpose()
+                .context("failed to load embedding model")?;
+            let index = if is_git_url(repo) {
+                SembleIndex::from_git(repo, None, encoder, None, None, include_text_files)?
+            } else {
+                SembleIndex::from_path(repo, encoder, None, None, include_text_files)?
+            };
+            let stamp = if is_git_url(repo) {
+                None
+            } else {
+                RepoStamp::capture(Path::new(repo), &index)
+            };
+            self.indexes
+                .insert(cache_key.clone(), CacheEntry { index, stamp });
+        }
+        self.indexes
+            .get(&cache_key)
+            .map(|entry| &entry.index)
+            .context("index disappeared while loading")
+    }
+}
+
+fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "search",
+            "description": "Search a local repository or HTTPS git repository. Write the query in English when repository identifiers/comments are English, preserving exact symbols. Results are one representative chunk per file.",
+            "inputSchema": {"type":"object", "required":["query","repo"], "properties": {
+                "query":{"type":"string"}, "repo":{"type":"string"}, "top_k":{"type":"integer","minimum":1},
+                "include_text_files":{"type":"boolean"}
+            }}
+        },
+        {
+            "name": "find_related",
+            "description": "Find semantically similar code for a known file and line.",
+            "inputSchema": {"type":"object", "required":["file_path","line","repo"], "properties": {
+                "file_path":{"type":"string"}, "line":{"type":"integer","minimum":1}, "repo":{"type":"string"}, "top_k":{"type":"integer","minimum":1}
+            }}
+        },
+        {
+            "name": "deps",
+            "description": "Return dependency and symbol information for a file.",
+            "inputSchema": {"type":"object", "required":["file_path","repo"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string"}}}
+        },
+        {
+            "name": "impact",
+            "description": "Return files affected by changing a file.",
+            "inputSchema": {"type":"object", "required":["file_path","repo"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string"}}}
+        },
+        {
+            "name": "telemetry_feedback",
+            "description": "Store a local 0-5 relevance judgement for a prior search record.",
+            "inputSchema": {"type":"object", "required":["record_id","rating"], "properties": {"record_id":{"type":"string"},"rating":{"type":"integer","minimum":0,"maximum":5},"note":{"type":"string"}}}
+        }
+    ])
+}
+
+fn response(id: Option<&Value>, result: Value) -> Value {
+    json!({"jsonrpc":"2.0", "id":id.cloned().unwrap_or(Value::Null), "result":result})
+}
+
+fn error_response(id: Option<&Value>, message: impl Into<String>) -> Value {
+    json!({"jsonrpc":"2.0", "id":id.cloned().unwrap_or(Value::Null), "error":{"code":-32000,"message":message.into()}})
+}
+
+fn text_result(value: Value) -> Value {
+    json!({"content":[{"type":"text","text":serde_json::to_string(&value).unwrap_or_else(|_| "{}".into())}]})
+}
+
+fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value> {
+    match name {
+        "search" => {
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .context("query is required")?;
+            let repo = args
+                .get("repo")
+                .and_then(Value::as_str)
+                .context("repo is required")?;
+            let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(5) as usize;
+            let include_text_files = args
+                .get("include_text_files")
+                .and_then(Value::as_bool)
+                .unwrap_or(state.include_text_files);
+            let started = Instant::now();
+            let results = state.index(repo, include_text_files)?.search(
+                query,
+                top_k.max(1),
+                None,
+                None,
+                None,
+            );
+            let elapsed = started.elapsed().as_millis();
+            let record_id = record_search("mcp", repo, query, top_k, elapsed, &results);
+            let payload = json!({"record_id":record_id,"results":results});
+            Ok(text_result(payload))
+        }
+        "find_related" => {
+            let repo = args
+                .get("repo")
+                .and_then(Value::as_str)
+                .context("repo is required")?;
+            let file_path = args
+                .get("file_path")
+                .and_then(Value::as_str)
+                .context("file_path is required")?;
+            let line = args
+                .get("line")
+                .and_then(Value::as_u64)
+                .context("line is required")? as usize;
+            let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(5) as usize;
+            let index = state.index(repo, state.include_text_files)?;
+            let chunk = resolve_chunk(index.chunks(), file_path, line)
+                .context("no chunk found at file and line")?;
+            Ok(text_result(
+                json!({"results":index.find_related(chunk, top_k.max(1))}),
+            ))
+        }
+        "deps" | "impact" => {
+            let repo = args
+                .get("repo")
+                .and_then(Value::as_str)
+                .context("repo is required")?;
+            let file_path = args
+                .get("file_path")
+                .and_then(Value::as_str)
+                .context("file_path is required")?;
+            let index = state.index(repo, state.include_text_files)?;
+            if name == "deps" {
+                Ok(text_result(
+                    json!({"file_path":file_path,"deps":index.graph().deps(file_path),"dependents":index.graph().dependents(file_path)}),
+                ))
+            } else {
+                Ok(text_result(
+                    json!({"file_path":file_path,"affected":index.graph().impact(file_path)}),
+                ))
+            }
+        }
+        "telemetry_feedback" => {
+            let record_id = args
+                .get("record_id")
+                .and_then(Value::as_str)
+                .context("record_id is required")?;
+            let rating = args
+                .get("rating")
+                .and_then(Value::as_i64)
+                .context("rating is required")? as i8;
+            let note = args.get("note").and_then(Value::as_str);
+            record_feedback(record_id, rating, note)?;
+            Ok(text_result(json!({"ok":true})))
+        }
+        _ => anyhow::bail!("unknown tool: {name}"),
+    }
+}
+
+/// Run an MCP JSON-RPC server over stdin/stdout.
+pub fn serve_stdio(model: Option<String>, include_text_files: bool) -> Result<()> {
+    // Keep local telemetry from changing the repository root directory mtime
+    // after the first index stamp is captured.
+    let _ = std::fs::create_dir_all(".semble");
+    let stdin = io::stdin();
+    let mut stdout = io::BufWriter::new(io::stdout());
+    let mut state = ServerState::new(model, include_text_files);
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let request: Value = match serde_json::from_str(&line) {
+            Ok(value) => value,
+            Err(error) => {
+                writeln!(
+                    stdout,
+                    "{}",
+                    error_response(None, format!("invalid JSON: {error}"))
+                )?;
+                stdout.flush()?;
+                continue;
+            }
+        };
+        if request.get("method").and_then(Value::as_str) == Some("notifications/initialized") {
+            continue;
+        }
+        let id = request.get("id");
+        let result = match request.get("method").and_then(Value::as_str) {
+            Some("initialize") => response(
+                id,
+                json!({
+                    "protocolVersion":"2024-11-05",
+                    "capabilities":{"tools":{}},
+                    "serverInfo":{"name":"semble_rs","version":env!("CARGO_PKG_VERSION")}
+                }),
+            ),
+            Some("tools/list") => response(id, json!({"tools":tool_definitions()})),
+            Some("tools/call") => match (
+                request
+                    .get("params")
+                    .and_then(|p| p.get("name"))
+                    .and_then(Value::as_str),
+                request
+                    .get("params")
+                    .and_then(|p| p.get("arguments"))
+                    .unwrap_or(&Value::Object(Default::default())),
+            ) {
+                (Some(name), args) => match call_tool(&mut state, name, args) {
+                    Ok(value) => response(id, value),
+                    Err(error) => error_response(id, error.to_string()),
+                },
+                _ => error_response(id, "tools/call requires params.name"),
+            },
+            Some(method) => error_response(id, format!("unsupported method: {method}")),
+            None => error_response(id, "missing method"),
+        };
+        writeln!(stdout, "{result}")?;
+        stdout.flush()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::SystemTime;
+
+    #[test]
+    fn repo_stamp_detects_file_changes() {
+        let path = std::env::temp_dir().join(format!(
+            "semble-mcp-stamp-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock before epoch")
+                .as_nanos()
+        ));
+        fs::write(&path, "before").expect("create stamp file");
+        let stamp = RepoStamp {
+            files: vec![(
+                path.clone(),
+                fs::metadata(&path).expect("metadata").len(),
+                modified_nanos(&path).expect("mtime"),
+            )],
+            directories: Vec::new(),
+        };
+        assert!(stamp.is_current());
+        fs::write(&path, "after with a different length").expect("modify stamp file");
+        assert!(!stamp.is_current());
+        let _ = fs::remove_file(path);
+    }
+}

@@ -1,5 +1,6 @@
 use std::io::Read;
 use std::process;
+use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 
@@ -10,6 +11,7 @@ use semble::index::SembleIndex;
 use semble::outline::extract_signature_near;
 use semble::plan::{build_plan, print_plan};
 use semble::stats::format_savings_report;
+use semble::telemetry::record_search;
 use semble::tree::{render as render_tree, TreeOptions};
 use semble::types::SearchResult;
 use semble::utils::{format_results, is_git_url, resolve_chunk};
@@ -56,7 +58,7 @@ enum Commands {
         #[arg(long)]
         group: bool,
         /// Embedding model (HF repo id or local path).
-        /// Overrides SEMBLE_MODEL_PATH; default: minishlab/potion-code-16M.
+        /// Overrides SEMBLE_MODEL_PATH; default: minishlab/potion-code-16M-v2.
         #[arg(long)]
         model: Option<String>,
     },
@@ -207,6 +209,15 @@ enum Commands {
         #[arg(long)]
         show_format: bool,
     },
+    /// Run an MCP JSON-RPC server over stdin/stdout with an in-process index cache
+    Mcp {
+        /// Also index non-code text files (.md, .yaml, .json, etc.)
+        #[arg(long)]
+        include_text_files: bool,
+        /// Embedding model (HF repo id or local path).
+        #[arg(long)]
+        model: Option<String>,
+    },
 }
 
 fn main() {
@@ -312,6 +323,15 @@ fn main() {
             }
             let out = digest::digest(&text, fmt);
             println!("{out}");
+        }
+        Commands::Mcp {
+            include_text_files,
+            model,
+        } => {
+            if let Err(error) = semble::mcp::serve_stdio(model, include_text_files) {
+                eprintln!("MCP server error: {error:#}");
+                process::exit(1);
+            }
         }
         Commands::FindPattern {
             pattern,
@@ -495,7 +515,16 @@ fn main() {
         } => {
             let index = build_index(&path, include_text_files, model.as_deref());
 
+            let started = Instant::now();
             let results = index.search(query.as_str(), top_k, None, None, None);
+            let _ = record_search(
+                "cli",
+                &path,
+                &query,
+                top_k,
+                started.elapsed().as_millis(),
+                &results,
+            );
             if outline {
                 print_outline(&results);
             } else if group {
@@ -644,13 +673,26 @@ fn render_dep_tree(
     visited.insert(root.to_string());
     let children = next_files(graph, root, reverse);
     let mut prefix = String::new();
-    walk_dep_tree(graph, &children, &mut visited, &mut prefix, &mut out, 1, max_depth, reverse);
+    walk_dep_tree(
+        graph,
+        &children,
+        &mut visited,
+        &mut prefix,
+        &mut out,
+        1,
+        max_depth,
+        reverse,
+    );
     out
 }
 
 fn next_files(graph: &semble::DependencyGraph, file: &str, reverse: bool) -> Vec<String> {
     if reverse {
-        graph.dependents(file).into_iter().map(String::from).collect()
+        graph
+            .dependents(file)
+            .into_iter()
+            .map(String::from)
+            .collect()
     } else {
         graph
             .deps(file)
@@ -698,7 +740,16 @@ fn walk_dep_tree(
             visited.insert(item.clone());
             let push = if is_last { "    " } else { "│   " };
             prefix.push_str(push);
-            walk_dep_tree(graph, &children, visited, prefix, out, depth + 1, max_depth, reverse);
+            walk_dep_tree(
+                graph,
+                &children,
+                visited,
+                prefix,
+                out,
+                depth + 1,
+                max_depth,
+                reverse,
+            );
             prefix.truncate(prefix.len() - push.len());
             visited.remove(item);
         }
@@ -746,12 +797,20 @@ fn print_json(results: &[SearchResult]) {
 }
 
 fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> SembleIndex {
+    let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
+    let started = std::time::Instant::now();
     let encoder = model.map(|m| {
         StaticEncoder::load(Some(m)).unwrap_or_else(|e| {
             eprintln!("Failed to load model {m:?}: {e}");
             process::exit(1);
         })
     });
+    if timing {
+        eprintln!(
+            "[semble_rs timing] encoder_load={}ms",
+            started.elapsed().as_millis()
+        );
+    }
     let result = if is_git_url(path) {
         SembleIndex::from_git(path, None, encoder, None, None, include_text_files)
     } else {
@@ -759,7 +818,15 @@ fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> Sem
     };
 
     match result {
-        Ok(idx) => idx,
+        Ok(idx) => {
+            if timing {
+                eprintln!(
+                    "[semble_rs timing] build_index_total={}ms",
+                    started.elapsed().as_millis()
+                );
+            }
+            idx
+        }
         Err(e) => {
             eprintln!("Error: {e:?}");
             process::exit(1);

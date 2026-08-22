@@ -34,7 +34,7 @@ git clone https://github.com/johunsang/semble_rs.git && cd semble_rs
 cargo install --path .
 ```
 
-바이너리는 `~/.cargo/bin/semble_rs`에 설치됩니다. 첫 실행 시 기본 임베딩 모델 `minishlab/potion-code-16M` (\~60 MB)이 HuggingFace에서 자동 다운로드됩니다.
+바이너리는 `~/.cargo/bin/semble_rs`에 설치됩니다. 첫 실행 시 기본 임베딩 모델 `minishlab/potion-code-16M-v2` (\~32 MB)이 HuggingFace에서 자동 다운로드됩니다.
 
 ```bash
 # 코드베이스 지도 (ls -R 대체)
@@ -215,7 +215,7 @@ gh run view <id> --log-failed | semble_rs digest
 
 ## 구조
 
-`semble_rs`는 `tree-sitter`로 모든 파일을 함수 / 클래스 / 모듈 단위 청크로 분할합니다 (지원 안 되는 언어는 라인 기반 fallback). 그 후 두 개의 보완적 retriever로 쿼리를 채점합니다: 시맨틱 유사도용 정적 [Model2Vec](https://github.com/MinishLab/model2vec) 임베딩 (기본 `minishlab/potion-code-16M`), 그리고 식별자 / API명 매칭용 BM25. 두 점수 리스트는 Reciprocal Rank Fusion으로 융합됩니다.
+`semble_rs`는 `tree-sitter`로 모든 파일을 함수 / 클래스 / 모듈 단위 청크로 분할합니다 (지원 안 되는 언어는 라인 기반 fallback). 그 후 두 개의 보완적 retriever로 쿼리를 채점합니다: 시맨틱 유사도용 정적 [Model2Vec](https://github.com/MinishLab/model2vec) 임베딩 (기본 `minishlab/potion-code-16M-v2`), 그리고 식별자 / API명 매칭용 BM25. 두 점수 리스트는 Reciprocal Rank Fusion으로 융합됩니다.
 
 융합 후 코드 인식 신호로 reranking:
 
@@ -237,7 +237,7 @@ gh run view <id> --log-failed | semble_rs digest
 
 ### 검색 품질 — 100-query 벤치마크 (이 저장소)
 
-수동 라벨링된 100개 쿼리, 5개 카테고리: 정확 심볼명, 자연어 기능 설명, 시나리오, 약어, 한국어. 기본 모델 `minishlab/potion-code-16M`.
+수동 라벨링된 100개 쿼리, 5개 카테고리: 정확 심볼명, 자연어 기능 설명, 시나리오, 약어, 한국어. 기본 모델 `minishlab/potion-code-16M-v2`.
 
 | Metric | Score |
 | --- | --- |
@@ -310,4 +310,4 @@ MIT
 
 - [MinishLab/semble](https://github.com/MinishLab/semble) — Stéphan Tulkens, Thomas van Dongen의 원조 Python 구현. `semble_rs`는 그 작업의 Rust 포팅 + 확장판입니다.
 - [Model2Vec](https://github.com/MinishLab/model2vec)와 [model2vec-rs](https://github.com/MinishLab/model2vec-rs) — 임베더의 기반 정적 distillation 프레임워크.
-- 임베딩 모델: `minishlab/potion-code-16M`.
+- 임베딩 모델: `minishlab/potion-code-16M-v2`.

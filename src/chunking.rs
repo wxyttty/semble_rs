@@ -107,12 +107,7 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
         ),
         "ruby" => matches!(
             kind,
-            "method"
-                | "singleton_method"
-                | "class"
-                | "module"
-                | "singleton_class"
-                | "assignment"
+            "method" | "singleton_method" | "class" | "module" | "singleton_class" | "assignment"
         ),
         "php" => matches!(
             kind,

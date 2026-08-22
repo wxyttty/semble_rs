@@ -21,6 +21,7 @@ Use `plan` when the starting point is unclear. Treat `Confidence: low` candidate
 - Do not start by opening whole files.
 - Do not use `--json` or chunk bodies unless compact results are insufficient.
 - Search with natural-language feature descriptions before guessing symbol names.
+- For repositories whose identifiers/comments are English, rewrite Chinese, Korean, or Japanese intent as a short English search query while preserving exact symbols.
 - Pass a directory path to search commands, not a single file path.
 - Use `deps` and `impact` before editing shared or central files.
 - Fall back to raw `grep`, `cat`, `find`, or `ls` only when `semble_rs` is insufficient.

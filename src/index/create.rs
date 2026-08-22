@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 
@@ -13,7 +14,7 @@ use crate::types::Chunk;
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
 
-fn enrich_for_bm25(chunk: &Chunk) -> String {
+pub(crate) fn enrich_for_bm25_for_cache(chunk: &Chunk) -> String {
     let path = Path::new(&chunk.file_path);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let dir_parts: Vec<&str> = path
@@ -50,8 +51,17 @@ pub fn create_index_from_path(
     include_text_files: bool,
     display_root: &Path,
 ) -> Result<(Bm25Index, SemanticIndex, Vec<Chunk>, DependencyGraph)> {
+    let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
+    let started = Instant::now();
     let exts = filter_extensions(extensions, include_text_files);
     let files = walk_files(path, &exts, ignore);
+    if timing {
+        eprintln!(
+            "[semble_rs timing] walk_files={}ms files={}",
+            started.elapsed().as_millis(),
+            files.len()
+        );
+    }
 
     let mut chunks: Vec<Chunk> = Vec::new();
     let mut graph = DependencyGraph::new();
@@ -86,18 +96,37 @@ pub fn create_index_from_path(
     }
 
     graph.resolve_dependencies();
+    if timing {
+        eprintln!(
+            "[semble_rs timing] parse_chunks_graph={}ms chunks={}",
+            started.elapsed().as_millis(),
+            chunks.len()
+        );
+    }
 
     let texts: Vec<String> = chunks.iter().map(|c| c.content.clone()).collect();
     let embeddings = encoder
         .encode_batch(&texts)
         .context("Failed to encode chunks")?;
     let semantic_index = SemanticIndex::new(embeddings);
+    if timing {
+        eprintln!(
+            "[semble_rs timing] encode_semantic={}ms",
+            started.elapsed().as_millis()
+        );
+    }
 
     let bm25_docs: Vec<Vec<String>> = chunks
         .iter()
-        .map(|chunk| tokenize(&enrich_for_bm25(chunk)))
+        .map(|chunk| tokenize(&enrich_for_bm25_for_cache(chunk)))
         .collect();
     let bm25_index = Bm25Index::new(&bm25_docs);
+    if timing {
+        eprintln!(
+            "[semble_rs timing] bm25_total={}ms",
+            started.elapsed().as_millis()
+        );
+    }
 
     Ok((bm25_index, semantic_index, chunks, graph))
 }

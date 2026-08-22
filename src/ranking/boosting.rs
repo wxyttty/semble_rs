@@ -4,6 +4,7 @@ use std::path::Path;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
+use crate::graph::is_entry_point;
 use crate::tokens::split_identifier;
 use crate::types::Chunk;
 
@@ -82,6 +83,8 @@ static SQL_KEYWORD_BODY: Lazy<String> = Lazy::new(|| {
 const DEFINITION_BOOST_MULTIPLIER: f64 = 3.0;
 const STEM_BOOST_MULTIPLIER: f64 = 1.0;
 const FILE_COHERENCE_BOOST_FRAC: f64 = 0.2;
+const AGGREGATE_TOP_N: usize = 3;
+const AGGREGATE_DECAY: f64 = 0.2;
 
 static STOPWORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     "a an and are as at be by do does for from has have how if in is it not of on or the to was \
@@ -139,6 +142,46 @@ pub fn boost_multi_chunk_files(scores: &mut HashMap<usize, f64>, chunks: &[Chunk
     }
 }
 
+/// Collapse chunk evidence into one representative score per file.
+///
+/// A file with several independently relevant chunks is stronger evidence than
+/// a file with one accidental match, but summing every chunk would let large
+/// files dominate. Keep the best three chunks with sharply diminishing returns
+/// and retain the highest-scoring chunk as the location shown to the caller.
+pub fn aggregate_file_scores(
+    scores: &HashMap<usize, f64>,
+    chunks: &[Chunk],
+) -> HashMap<usize, f64> {
+    if scores.is_empty() {
+        return HashMap::new();
+    }
+
+    let mut by_file: HashMap<&str, Vec<(usize, f64)>> = HashMap::new();
+    for (&idx, &score) in scores {
+        by_file
+            .entry(chunks[idx].file_path.as_str())
+            .or_default()
+            .push((idx, score));
+    }
+
+    let mut aggregated = HashMap::with_capacity(by_file.len());
+    for candidates in by_file.values_mut() {
+        candidates.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| chunks[a.0].start_line.cmp(&chunks[b.0].start_line))
+        });
+        let total = candidates
+            .iter()
+            .take(AGGREGATE_TOP_N)
+            .enumerate()
+            .map(|(rank, &(_, score))| score * AGGREGATE_DECAY.powi(rank as i32))
+            .sum();
+        aggregated.insert(candidates[0].0, total);
+    }
+    aggregated
+}
+
 fn extract_symbol_name(query: &str) -> &str {
     let q = query.trim();
     for sep in &["::", "\\", "->", "."] {
@@ -159,6 +202,12 @@ fn chunk_defines_symbol(chunk: &Chunk, symbol_name: &str) -> bool {
 
     Regex::new(&general).is_ok_and(|re| re.is_match(&chunk.content))
         || Regex::new(&sql).is_ok_and(|re| re.is_match(&chunk.content))
+}
+
+fn chunk_mentions_symbol(chunk: &Chunk, symbol_name: &str) -> bool {
+    let escaped = regex::escape(symbol_name);
+    let pattern = format!(r"(?m)(?:^|[^A-Za-z0-9_]){escaped}(?:$|[^A-Za-z0-9_])");
+    Regex::new(&pattern).is_ok_and(|re| re.is_match(&chunk.content))
 }
 
 fn stem_matches(stem: &str, name: &str) -> bool {
@@ -189,31 +238,6 @@ fn definition_tier(chunk: &Chunk, names: &HashSet<String>, boost_unit: f64) -> O
     Some(boost_unit * multiplier)
 }
 
-fn scan_non_candidates(
-    scores: &mut HashMap<usize, f64>,
-    names: &HashSet<String>,
-    boost_unit: f64,
-    chunks: &[Chunk],
-    stem_ok: impl Fn(&str) -> bool,
-) {
-    for (idx, chunk) in chunks.iter().enumerate() {
-        if scores.contains_key(&idx) {
-            continue;
-        }
-        let stem = Path::new(&chunk.file_path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        if !stem_ok(&stem) {
-            continue;
-        }
-        if let Some(tier) = definition_tier(chunk, names, boost_unit) {
-            scores.insert(idx, tier);
-        }
-    }
-}
-
 fn boost_symbol_definitions(
     scores: &mut HashMap<usize, f64>,
     query: &str,
@@ -236,10 +260,35 @@ fn boost_symbol_definitions(
         }
     }
 
-    let sym_lower = symbol_name.to_lowercase();
-    scan_non_candidates(scores, &names, boost_unit, chunks, |stem| {
-        stem_matches(stem, &sym_lower)
-    });
+    // Definitions and public re-exports can live in generic entrypoints such
+    // as `mod.rs` or `index.ts`, whose filename cannot identify the symbol.
+    // Existing candidates still need the re-export boost; otherwise merely
+    // reaching the candidate pool suppresses the public entrypoint signal.
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if !is_entry_point(&chunk.file_path) {
+            continue;
+        }
+        if !chunk_defines_symbol(chunk, symbol_name) {
+            if chunk_mentions_symbol(chunk, symbol_name) {
+                *scores.entry(idx).or_default() += boost_unit * 0.5;
+            }
+            continue;
+        }
+        if scores.contains_key(&idx) {
+            continue;
+        }
+        let stem = Path::new(&chunk.file_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let multiplier = if stem_matches(&stem, &symbol_name.to_lowercase()) {
+            1.5
+        } else {
+            1.0
+        };
+        scores.insert(idx, boost_unit * multiplier);
+    }
 }
 
 fn boost_embedded_symbols(
@@ -289,6 +338,20 @@ fn boost_embedded_symbols(
             scores.insert(idx, tier);
         }
     }
+
+    // Public entrypoints frequently re-export a symbol defined in another
+    // package (for example `extract/mod.rs` or `response/mod.rs`). They are
+    // useful navigation targets even when the chunk already has retrieval
+    // evidence, so add to existing scores instead of skipping them.
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if !is_entry_point(&chunk.file_path)
+            || !names.iter().any(|name| chunk_mentions_symbol(chunk, name))
+            || names.iter().any(|name| chunk_defines_symbol(chunk, name))
+        {
+            continue;
+        }
+        *scores.entry(idx).or_default() += boost_unit * 0.8;
+    }
 }
 
 fn count_keyword_matches(keywords: &HashSet<String>, parts: &HashSet<String>) -> usize {
@@ -336,7 +399,10 @@ fn boost_stem_matches(
     let boost = max_score * STEM_BOOST_MULTIPLIER;
     let mut path_cache: HashMap<String, HashSet<String>> = HashMap::new();
 
-    let existing: Vec<usize> = scores.keys().cloned().collect();
+    // Path agreement reranks files that already have retrieval evidence. Pure
+    // path-only candidates are handled by the file-level path scorer; injecting
+    // every matching chunk here lets generic names overwhelm content evidence.
+    let existing: Vec<usize> = scores.keys().copied().collect();
     for idx in existing {
         let chunk = &chunks[idx];
         let parts = path_cache
@@ -357,15 +423,146 @@ fn boost_stem_matches(
                     }
                 }
                 parts
-            })
-            .clone();
+            });
 
-        let n = count_keyword_matches(&keywords, &parts);
+        let n = count_keyword_matches(&keywords, parts);
         if n > 0 {
             let match_ratio = n as f64 / keywords.len() as f64;
             if match_ratio >= 0.10 {
-                *scores.entry(idx).or_default() += boost * match_ratio;
+                let path_boost = boost * match_ratio;
+                *scores.entry(idx).or_default() += path_boost;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(file_path: &str, start_line: usize) -> Chunk {
+        Chunk::new(
+            "fn example() {}".to_string(),
+            file_path.to_string(),
+            start_line,
+            start_line + 1,
+            Some("rust".to_string()),
+        )
+    }
+
+    #[test]
+    fn aggregate_file_scores_keeps_diminishing_top_chunks() {
+        let chunks = vec![
+            chunk("src/a.rs", 1),
+            chunk("src/a.rs", 20),
+            chunk("src/a.rs", 40),
+            chunk("src/a.rs", 60),
+            chunk("src/b.rs", 1),
+        ];
+        let scores = HashMap::from([(0, 1.0), (1, 0.8), (2, 0.6), (3, 0.5), (4, 0.9)]);
+
+        let aggregated = aggregate_file_scores(&scores, &chunks);
+
+        assert_eq!(aggregated.len(), 2);
+        assert_eq!(
+            aggregated.get(&0).copied(),
+            Some(1.0 + 0.8 * AGGREGATE_DECAY + 0.6 * AGGREGATE_DECAY.powi(2))
+        );
+        assert_eq!(aggregated.get(&4).copied(), Some(0.9));
+    }
+
+    #[test]
+    fn symbol_definition_scan_finds_generic_entrypoint_files() {
+        let chunks = vec![
+            Chunk::new(
+                "pub trait FromRequest {}".into(),
+                "src/extract/mod.rs".into(),
+                1,
+                1,
+                Some("rust".into()),
+            ),
+            chunk("src/other.rs", 1),
+        ];
+        let mut scores = HashMap::from([(1, 0.1)]);
+        apply_query_boost(&mut scores, "FromRequest", &chunks);
+        assert!(scores.contains_key(&0));
+    }
+
+    #[test]
+    fn symbol_definition_scan_does_not_inject_arbitrary_files() {
+        let chunks = vec![
+            Chunk::new(
+                "export class ZodType {}".into(),
+                "src/v3/types.ts".into(),
+                1,
+                1,
+                Some("typescript".into()),
+            ),
+            chunk("src/current.rs", 1),
+        ];
+        let mut scores = HashMap::from([(1, 0.1)]);
+        apply_query_boost(&mut scores, "ZodType", &chunks);
+        assert!(!scores.contains_key(&0));
+    }
+
+    #[test]
+    fn embedded_symbol_scan_finds_entrypoint_reexports() {
+        let chunks = vec![
+            Chunk::new(
+                "pub use core::response::{IntoResponse, Response};".into(),
+                "src/response/mod.rs".into(),
+                1,
+                1,
+                Some("rust".into()),
+            ),
+            chunk("src/other.rs", 1),
+        ];
+        let mut scores = HashMap::from([(1, 0.1)]);
+        apply_query_boost(
+            &mut scores,
+            "how IntoResponse converts handler return values",
+            &chunks,
+        );
+        assert!(scores.contains_key(&0));
+    }
+
+    #[test]
+    fn embedded_symbol_scan_boosts_existing_entrypoint_reexports() {
+        let chunks = vec![
+            Chunk::new(
+                "pub use core::response::{IntoResponse, Response};".into(),
+                "src/response/mod.rs".into(),
+                1,
+                1,
+                Some("rust".into()),
+            ),
+            chunk("src/other.rs", 1),
+        ];
+        let mut scores = HashMap::from([(0, 0.05), (1, 0.1)]);
+        let before = scores[&0];
+        apply_query_boost(
+            &mut scores,
+            "how IntoResponse converts handler return values",
+            &chunks,
+        );
+        assert!(scores[&0] > before);
+    }
+
+    #[test]
+    fn symbol_scan_boosts_public_entrypoint_reexports() {
+        let chunks = vec![
+            Chunk::new(
+                "pub use axum_core::extract::FromRequest;".into(),
+                "src/extract/mod.rs".into(),
+                1,
+                1,
+                Some("rust".into()),
+            ),
+            chunk("src/other.rs", 1),
+        ];
+        let mut scores = HashMap::from([(0, 0.05), (1, 0.1)]);
+        let before = scores[&0];
+        apply_query_boost(&mut scores, "FromRequest", &chunks);
+        assert!(scores[&0] > before);
     }
 }

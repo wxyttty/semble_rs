@@ -20,7 +20,7 @@ git clone https://github.com/johunsang/semble_rs.git && cd semble_rs
 cargo install --path .
 ```
 
-The binary lands at `~/.cargo/bin/semble_rs`. On first run, the default embedding model `minishlab/potion-code-16M` (\~60 MB) is downloaded from HuggingFace.
+The binary lands at `~/.cargo/bin/semble_rs`. On first run, the default embedding model `minishlab/potion-code-16M-v2` (\~32 MB) is downloaded from HuggingFace.
 
 ```bash
 # Map the codebase (replaces ls -R)
@@ -40,7 +40,9 @@ For agent integration (Claude Code, Codex, Cursor), see [Agent integration](#age
 
 - **Fast**: indexes the local repo (22 files) in \~150 ms, \~10 s on 1,600 files. Static embedder — no transformer forward pass at query time.
 - **Token-efficient**: `tree` collapses `ls -R` by **4×–747×**; `--outline` is **-47%** vs full output; `digest` reaches **-98.9%** on real GitHub Actions logs.
-- **Hybrid retrieval**: BM25 + Model2Vec embeddings fused with RRF, then reranked with definition / identifier-stem / file-coherence boosts and noise penalties.
+- **Hybrid retrieval**: BM25 + Model2Vec embeddings are min-max fused, then reranked with definition, path, file-level evidence, and noise signals.
+- **MCP + warm cache**: `semble_rs mcp` keeps indexes in memory across agent searches; repeated queries avoid model and repository reloads.
+- **Local telemetry**: searches and optional 0-5 agent feedback are appended to `.semble/telemetry.jsonl`; nothing is uploaded.
 - **Dependency graph**: `deps` / `impact` show what a file imports, defines, and what changes if you touch it. Optional Graphviz `--dot` output.
 - **Build / CI compression**: `digest` auto-detects cargo, pnpm/npm/yarn/bun, tsc, pytest, go test, gradle, ruff, mypy, clang/gcc/cmake/make/swiftc, GitHub Actions.
 - **Single binary**: no Python, no daemon, no API keys. Runs on CPU.
@@ -199,9 +201,56 @@ gh run view <id> --log-failed | semble_rs digest
 
 `semble_rs savings` shows estimated tokens saved across past searches.
 
+### MCP server
+
+Run the stdio MCP server directly:
+
+```bash
+semble_rs mcp
+semble_rs mcp --include-text-files
+semble_rs mcp --model /path/to/model
+```
+
+Use the following command/arguments in an MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "semble_rs": {
+      "command": "semble_rs",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+The server exposes `search`, `find_related`, `deps`, `impact`, and
+`telemetry_feedback`. It caches each `(repo, include_text_files)` index in the
+server process. In a local smoke test, the first indexed query took 278 ms and
+the second query against the same index took less than 1 ms.
+
+The default `potion-code-16M` model is strongest when the search query uses the
+same English identifiers and comments as the repository. When the conversation
+is in Chinese, Korean, or Japanese, agents should first rewrite the intent as a
+short English code-search query while preserving exact symbols. An explicit
+multilingual model can be selected with `--model` or `SEMBLE_MODEL_PATH`.
+
+### Local telemetry
+
+CLI and MCP searches append JSONL records to `.semble/telemetry.jsonl`, including
+the query, repository, result paths/line ranges/scores, result count, source, and
+search latency. MCP search responses include a `record_id`; an agent can call
+`telemetry_feedback` with that id, a 0-5 rating, and an optional note. This makes
+the file directly usable as a local relevance dataset for later evaluation or
+embedding-model fine-tuning.
+
+Set `SEMBLE_TELEMETRY=off` to disable recording, or
+`SEMBLE_TELEMETRY_PATH=/custom/path.jsonl` to move the file. Telemetry never
+leaves the machine.
+
 ## How it works
 
-`semble_rs` chunks every file with `tree-sitter` at function / class / module boundaries (line-based fallback for unsupported languages), then scores every query with two complementary retrievers: static [Model2Vec](https://github.com/MinishLab/model2vec) embeddings (default `minishlab/potion-code-16M`) for semantic similarity, and BM25 for lexical matches on identifiers and API names. Score lists are fused with Reciprocal Rank Fusion.
+`semble_rs` chunks every file with `tree-sitter` at function / class / module boundaries (line-based fallback for unsupported languages), then scores every query with two complementary retrievers: static [Model2Vec](https://github.com/MinishLab/model2vec) embeddings (default `minishlab/potion-code-16M-v2`) for semantic similarity, and BM25 for lexical matches on identifiers and API names. Both score lists are min-max normalized before weighted fusion.
 
 After fusion, results are reranked with code-aware signals:
 
@@ -210,7 +259,9 @@ After fusion, results are reranked with code-aware signals:
 - **Adaptive weighting.** Symbol-like queries (`Foo::bar`, `_private`, `getUserById`) get more lexical weight; natural-language queries stay balanced.
 - **Definition boosts.** Chunks that define the queried symbol (a `class`, `def`, `func`, etc.) outrank chunks that merely reference it.
 - **Identifier stems.** Query tokens are stemmed and matched against identifier stems. Querying `parse config` boosts chunks containing `parseConfig`, `ConfigParser`, or `config_parser`.
-- **File coherence.** When multiple chunks of a file match, the file is boosted so the top result reflects file-level relevance.
+- **File-level evidence.** The best three chunks are aggregated with diminishing returns, then one representative chunk is returned per file.
+- **Path agreement.** IDF-weighted filename and directory matches help distinguish files whose content uses the same generic framework vocabulary.
+- **Version and API conventions.** In repositories with `v3`/`v4`-style directories, generic queries prefer the newest canonical `core` tree while explicit `classic`, `mini`, compatibility, or version terms are respected. Builder/wrapper queries give a small preference to public `api.ts`/`api.js` modules.
 - **Sibling-chunk boost.** Chunks adjacent to a top hit get a small boost — definitions and their helpers usually cluster.
 - **Dependency boost.** Chunks in files imported by a top hit get boosted so call-chain context surfaces.
 - **Noise penalties.** Test files, `compat/` / `legacy/` shims, example code, and `.d.ts` declaration stubs are down-ranked so canonical implementations surface first.
@@ -223,7 +274,7 @@ The embedder is fully static (vocab embedding lookup → mean pool → SIF weigh
 
 ### Retrieval quality — 100-query benchmark (this repo)
 
-100 hand-labelled queries across 5 categories: exact symbol names, natural-language feature descriptions, scenarios, acronyms, and Korean queries. Default model `minishlab/potion-code-16M`.
+100 hand-labelled queries across 5 categories: exact symbol names, natural-language feature descriptions, scenarios, acronyms, and Korean queries. Default model `minishlab/potion-code-16M-v2`.
 
 | Metric | Score |
 | --- | --- |
@@ -245,7 +296,8 @@ Query set: `docs/eval_set_100.json` · per-miss analysis: `docs/benchmark_100.md
 
 ### Indexing and query latency by repo size
 
-The index is rebuilt every run (no persistent cache).
+Standalone CLI invocations rebuild the index. MCP sessions keep indexes in memory,
+so repeated searches over the same repository skip indexing and model reload.
 
 | Repo size (code files) | Indexing + first query |
 | --- | --- |
@@ -296,4 +348,4 @@ MIT
 
 - [MinishLab/semble](https://github.com/MinishLab/semble) — original Python implementation by Stéphan Tulkens and Thomas van Dongen. `semble_rs` is a Rust port + superset of their work.
 - [Model2Vec](https://github.com/MinishLab/model2vec) and [model2vec-rs](https://github.com/MinishLab/model2vec-rs) — static distillation framework powering the embedder.
-- Embedding model: `minishlab/potion-code-16M`.
+- Embedding model: `minishlab/potion-code-16M-v2`.

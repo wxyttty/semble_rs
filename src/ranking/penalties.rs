@@ -50,23 +50,31 @@ static COMPAT_DIR_RE: Lazy<Regex> =
 
 static EXAMPLES_DIR_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?:^|/)(?:_?examples?|docs?_src)(?:/|$)").unwrap());
+static EXAMPLE_INTENT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bexamples?\b").unwrap());
 
 static TYPE_DEFS_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\.d\.ts$").unwrap());
 
 const STRONG_PENALTY: f64 = 0.3;
 const MODERATE_PENALTY: f64 = 0.5;
 const MILD_PENALTY: f64 = 0.7;
+const TEST_INTENT_PENALTY: f64 = 0.5;
+
+static TEST_INTENT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:test|tests|tested|testing|spec|specs|vitest|jest|pytest|junit|",
+        r"fixture|fixtures|mock|mocks|e2e|snapshot|snapshots|harness|assertion|assertions)\b",
+    ))
+    .unwrap()
+});
 
 const REEXPORT_FILENAMES: &[&str] = &["__init__.py", "package-info.java"];
-
-const FILE_SATURATION_THRESHOLD: usize = 1;
-const FILE_SATURATION_DECAY: f64 = 0.5;
 
 pub fn rerank_topk(
     scores: &HashMap<usize, f64>,
     chunks: &[Chunk],
     top_k: usize,
     penalise_paths: bool,
+    query: &str,
 ) -> Vec<(usize, f64)> {
     if scores.is_empty() {
         return Vec::new();
@@ -74,47 +82,44 @@ pub fn rerank_topk(
 
     let mut penalty_cache: HashMap<&str, f64> = HashMap::new();
     let mut penalised: Vec<(usize, f64)> = Vec::with_capacity(scores.len());
+    let test_penalty = test_penalty_for_query(query);
+    let example_penalty = example_penalty_for_query(query);
 
     for (&idx, &score) in scores {
         let penalty = if penalise_paths {
             let fp = chunks[idx].file_path.as_str();
             *penalty_cache
                 .entry(fp)
-                .or_insert_with(|| file_path_penalty(fp))
+                .or_insert_with(|| file_path_penalty(fp, test_penalty, example_penalty))
         } else {
             1.0
         };
         penalised.push((idx, score * penalty));
     }
 
-    penalised.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    penalised.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| chunks[a.0].file_path.cmp(&chunks[b.0].file_path))
+            .then_with(|| chunks[a.0].start_line.cmp(&chunks[b.0].start_line))
+    });
 
-    let mut file_selected: HashMap<&str, usize> = HashMap::new();
-    let mut selected: Vec<(f64, usize)> = Vec::new();
-    let mut min_selected = f64::INFINITY;
+    // Search results are consumed as file locations by agents.  Returning two
+    // chunks from the same file spends result slots without adding a new place
+    // to inspect, so select at most one representative chunk per file.  The
+    // highest-scoring chunk is encountered first because `penalised` is sorted.
+    let mut selected_files: HashMap<&str, ()> = HashMap::new();
+    let mut selected: Vec<(f64, usize)> = Vec::with_capacity(top_k);
 
     for &(idx, pen_score) in &penalised {
-        if selected.len() >= top_k && pen_score <= min_selected {
-            break;
-        }
-
         let fp = chunks[idx].file_path.as_str();
-        let already = *file_selected.get(fp).unwrap_or(&0);
-        let mut eff_score = pen_score;
-
-        if already >= FILE_SATURATION_THRESHOLD {
-            let excess = (already - FILE_SATURATION_THRESHOLD + 1) as i32;
-            eff_score *= FILE_SATURATION_DECAY.powi(excess);
+        if selected_files.contains_key(fp) {
+            continue;
         }
-
-        selected.push((eff_score, idx));
-        *file_selected.entry(fp).or_default() += 1;
-
+        selected_files.insert(fp, ());
+        selected.push((pen_score, idx));
         if selected.len() >= top_k {
-            min_selected = selected
-                .iter()
-                .map(|(s, _)| *s)
-                .fold(f64::INFINITY, f64::min);
+            break;
         }
     }
 
@@ -126,12 +131,55 @@ pub fn rerank_topk(
         .collect()
 }
 
-fn file_path_penalty(file_path: &str) -> f64 {
+fn test_penalty_for_query(query: &str) -> f64 {
+    let lower = query.trim().to_ascii_lowercase();
+    let cjk_test_intent = [
+        "\u{6d4b}\u{8bd5}",
+        "\u{5939}\u{5177}",
+        "\u{7528}\u{4f8b}",
+        "\u{5feb}\u{7167}",
+        "\u{65ad}\u{8a00}",
+    ];
+    let has_test_intent = TEST_INTENT_RE.is_match(query)
+        || cjk_test_intent.iter().any(|marker| query.contains(marker));
+    let diagnostic = ["failed", "failure", "error", "cannot", "can't"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        || ["\u{5931}\u{8d25}", "\u{9519}\u{8bef}", "\u{4e0d}\u{80fd}"]
+            .iter()
+            .any(|marker| query.contains(marker));
+    let explicit_test_focus = ["test ", "tests ", "testing ", "spec ", "specs "]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+        || [" test", " tests", " spec", " specs"]
+            .iter()
+            .any(|suffix| lower.ends_with(suffix))
+        || lower.contains("test helper")
+        || lower.contains("test suite")
+        || query.starts_with("\u{6d4b}\u{8bd5}")
+        || query.ends_with("\u{6d4b}\u{8bd5}")
+        || query.contains("\u{6d4b}\u{8bd5} helper");
+    if has_test_intent && (!diagnostic || explicit_test_focus) {
+        TEST_INTENT_PENALTY
+    } else {
+        STRONG_PENALTY
+    }
+}
+
+fn example_penalty_for_query(query: &str) -> f64 {
+    if EXAMPLE_INTENT_RE.is_match(query) {
+        1.0
+    } else {
+        STRONG_PENALTY
+    }
+}
+
+fn file_path_penalty(file_path: &str, test_penalty: f64, example_penalty: f64) -> f64 {
     let normalised = file_path.replace('\\', "/");
     let mut penalty = 1.0;
 
     if TEST_FILE_RE.is_match(&normalised) || TEST_DIR_RE.is_match(&normalised) {
-        penalty *= STRONG_PENALTY;
+        penalty *= test_penalty;
     }
     if let Some(name) = Path::new(file_path).file_name().and_then(|n| n.to_str()) {
         if REEXPORT_FILENAMES.contains(&name) {
@@ -142,11 +190,91 @@ fn file_path_penalty(file_path: &str) -> f64 {
         penalty *= STRONG_PENALTY;
     }
     if EXAMPLES_DIR_RE.is_match(&normalised) {
-        penalty *= STRONG_PENALTY;
+        penalty *= example_penalty;
     }
     if TYPE_DEFS_RE.is_match(&normalised) {
         penalty *= MILD_PENALTY;
     }
 
     penalty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(file_path: &str, start_line: usize) -> Chunk {
+        Chunk::new(
+            "fn example() {}".to_string(),
+            file_path.to_string(),
+            start_line,
+            start_line + 1,
+            Some("rust".to_string()),
+        )
+    }
+
+    #[test]
+    fn rerank_selects_one_chunk_per_file() {
+        let chunks = vec![
+            chunk("src/a.rs", 1),
+            chunk("src/a.rs", 20),
+            chunk("src/b.rs", 1),
+        ];
+        let scores = HashMap::from([(0, 1.0), (1, 0.9), (2, 0.8)]);
+
+        let results = rerank_topk(&scores, &chunks, 3, false, "implementation");
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].0, 0);
+        assert_eq!(results[1].0, 2);
+    }
+
+    #[test]
+    fn rerank_applies_path_penalty_before_deduplication() {
+        let chunks = vec![chunk("tests/a.rs", 1), chunk("src/b.rs", 1)];
+        let scores = HashMap::from([(0, 1.0), (1, 0.8)]);
+
+        let results = rerank_topk(&scores, &chunks, 1, true, "implementation");
+
+        assert_eq!(results[0].0, 1);
+    }
+
+    #[test]
+    fn rerank_softens_test_penalty_for_test_queries() {
+        let chunks = vec![chunk("tests/a.rs", 1), chunk("src/b.rs", 1)];
+        let scores = HashMap::from([(0, 1.0), (1, 0.45)]);
+
+        let results = rerank_topk(&scores, &chunks, 1, true, "tests for traversal");
+
+        assert_eq!(results[0].0, 0);
+        assert_eq!(
+            test_penalty_for_query("\u{9012}\u{5f52}\u{904d}\u{5386}\u{6d4b}\u{8bd5}"),
+            TEST_INTENT_PENALTY
+        );
+        assert_eq!(
+            test_penalty_for_query("cache save failure fallback tests \u{5728}\u{54ea}\u{91cc}"),
+            STRONG_PENALTY
+        );
+    }
+
+    #[test]
+    fn rerank_softens_example_penalty_for_example_queries() {
+        let chunks = vec![chunk("src/lib.rs", 1), chunk("examples/is_same_file.rs", 1)];
+        let scores = HashMap::from([(0, 0.9), (1, 0.95)]);
+
+        let results = rerank_topk(
+            &scores,
+            &chunks,
+            1,
+            true,
+            "example checks whether two paths refer to the same file",
+        );
+
+        assert_eq!(results[0].0, 1);
+        assert_eq!(example_penalty_for_query("example lookup"), 1.0);
+        assert_eq!(
+            example_penalty_for_query("lookup implementation"),
+            STRONG_PENALTY
+        );
+    }
 }

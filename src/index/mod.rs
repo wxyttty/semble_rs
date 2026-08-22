@@ -1,3 +1,4 @@
+mod cache;
 pub mod create;
 
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use crate::types::{CallType, Chunk, IndexStats, SearchResult};
 use create::create_index_from_path;
 
 use std::collections::HashSet;
+use std::time::Instant;
 
 pub struct SembleIndex {
     encoder: StaticEncoder,
@@ -37,6 +39,8 @@ impl SembleIndex {
         ignore: Option<&HashSet<String>>,
         include_text_files: bool,
     ) -> Result<Self> {
+        let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
+        let started = Instant::now();
         let path = path.as_ref();
         if !path.exists() {
             bail!("Path does not exist: {}", path.display());
@@ -49,18 +53,76 @@ impl SembleIndex {
             Some(e) => e,
             None => StaticEncoder::load(None).context("Failed to load embedding model")?,
         };
+        if timing {
+            eprintln!(
+                "[semble_rs timing] from_path_encoder={}ms",
+                started.elapsed().as_millis()
+            );
+        }
 
-        let (bm25_index, semantic_index, chunks, graph) = create_index_from_path(
-            &path,
-            &encoder,
-            extensions,
-            ignore,
-            include_text_files,
-            &path,
-        )?;
+        let cache_path = cache::cache_path(&path, encoder.model_id(), include_text_files);
+        let stamp = cache::source_stamp(&path, extensions, ignore, include_text_files);
+        let cached = stamp.as_ref().and_then(|stamp| {
+            let payload = cache::load(&cache_path)?;
+            if payload.version != cache::CACHE_VERSION
+                || payload.model_id != encoder.model_id()
+                || payload.include_text_files != include_text_files
+                || payload.files != *stamp
+            {
+                return None;
+            }
+            let semantic_index = SemanticIndex::from_rows(payload.embeddings).ok()?;
+            let mut graph = payload.graph;
+            graph.rebuild_reverse_index();
+            Some((payload.chunks, semantic_index, graph))
+        });
+
+        let (bm25_index, semantic_index, chunks, graph) =
+            if let Some((chunks, semantic_index, graph)) = cached {
+                if timing {
+                    eprintln!("[semble_rs timing] disk_cache_hit=1");
+                }
+                let bm25_docs: Vec<Vec<String>> = chunks
+                    .iter()
+                    .map(|chunk| crate::tokens::tokenize(&create::enrich_for_bm25_for_cache(chunk)))
+                    .collect();
+                (Bm25Index::new(&bm25_docs), semantic_index, chunks, graph)
+            } else {
+                if timing {
+                    eprintln!("[semble_rs timing] disk_cache_hit=0");
+                }
+                let (bm25_index, semantic_index, chunks, graph) = create_index_from_path(
+                    &path,
+                    &encoder,
+                    extensions,
+                    ignore,
+                    include_text_files,
+                    &path,
+                )?;
+                if let Some(files) = stamp {
+                    let payload = cache::CachedIndex {
+                        version: cache::CACHE_VERSION,
+                        model_id: encoder.model_id().to_string(),
+                        include_text_files,
+                        files,
+                        chunks: chunks.clone(),
+                        embeddings: semantic_index.to_rows(),
+                        graph: graph.clone(),
+                    };
+                    let _ = cache::save(&cache_path, &payload);
+                }
+                (bm25_index, semantic_index, chunks, graph)
+            };
 
         let file_sizes = compute_file_sizes(&path, &chunks);
         let (file_mapping, language_mapping) = build_mappings(&chunks);
+
+        if timing {
+            eprintln!(
+                "[semble_rs timing] from_path_total={}ms",
+                started.elapsed().as_millis()
+            );
+        }
 
         Ok(Self {
             encoder,

@@ -26,7 +26,7 @@ Start with `tree --symbols` on a new repo — gitignore-aware, ~150 ms. Use `pla
 - Search with natural-language feature descriptions before guessing symbol names.
 - Pass a directory path to search commands, not a single file path.
 - Use `deps` and `impact` before editing shared or central files.
-- Use `--model <repo-or-path>` (or `SEMBLE_MODEL_PATH` env) to override the default embedder per-call. Default: `minishlab/potion-code-16M`.
+- Use `--model <repo-or-path>` (or `SEMBLE_MODEL_PATH` env) to override the default embedder per-call. Default: `minishlab/potion-code-16M-v2`.
 - Fall back to raw `grep`, `cat`, `find`, or `ls` only when `semble_rs` is insufficient.
 
 ## Build And Test Output

@@ -2,6 +2,159 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 static TOKEN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\p{L}_][\p{L}\p{N}_]*").unwrap());
+const CJK_QUERY_ALIAS_DATA: &str = include_str!("../assets/query_aliases.tsv");
+
+// Focused-view extraction only activates on issue-length queries that carry
+// strong lexical signals, so ordinary short queries keep their exact current
+// behaviour.
+const FOCUSED_MIN_WORDS: usize = 12;
+const FOCUSED_MAX_CHARS: usize = 400;
+const FOCUSED_TITLE_MAX_CHARS: usize = 120;
+
+static FOCUS_CODE_SPAN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"`([^`\n]{2,80})`").unwrap());
+static FOCUS_PATH_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b\w[\w\-]*(?:/[\w\-\.]+)+\.[A-Za-z]{1,5}\b").unwrap());
+static FOCUS_DOTTED_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\b").unwrap());
+static FOCUS_SNAKE_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b").unwrap());
+static FOCUS_CAMEL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[a-z]+(?:[A-Z][a-z0-9]+)+\b").unwrap());
+// URLs and domain names look like paths or dotted identifiers but point at
+// documentation websites, not source files; they must not enter the view.
+static FOCUS_URL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\b[a-z][a-z0-9+.\-]*://\S+").unwrap());
+static FOCUS_DOMAIN_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b[\w\-]+(?:\.[\w\-]+)*\.(?:com|org|net|io|dev|gov|edu|info)\b").unwrap()
+});
+
+fn push_focused_part(
+    parts: &mut Vec<String>,
+    seen: &mut std::collections::HashSet<String>,
+    part: String,
+) {
+    let trimmed = part.trim().to_string();
+    if trimmed.is_empty() {
+        return;
+    }
+    let key = trimmed.to_lowercase();
+    if seen.insert(key) {
+        parts.push(trimmed);
+    }
+}
+
+/// Extract a focused sub-query (title, code spans, paths, identifiers) from
+/// issue-style inputs. Returns `None` for short queries or issues without
+/// strong lexical signals; callers must treat `None` as "no behaviour change".
+pub fn extract_focused_query(query: &str) -> Option<String> {
+    if query.split_whitespace().count() < FOCUSED_MIN_WORDS {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let cleaned = FOCUS_URL_RE.replace_all(query, " ");
+    let cleaned = FOCUS_DOMAIN_RE.replace_all(&cleaned, " ");
+    let mut lines = cleaned
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first_line = lines.next().unwrap_or("");
+    if query.lines().count() > 1 && first_line.len() <= FOCUSED_TITLE_MAX_CHARS {
+        push_focused_part(&mut parts, &mut seen, first_line.to_string());
+    }
+    for regex in [
+        &FOCUS_CODE_SPAN_RE,
+        &FOCUS_PATH_RE,
+        &FOCUS_DOTTED_RE,
+        &FOCUS_SNAKE_RE,
+        &FOCUS_CAMEL_RE,
+    ] {
+        for mat in regex.find_iter(&cleaned) {
+            push_focused_part(&mut parts, &mut seen, mat.as_str().to_string());
+        }
+    }
+    // A title alone is not enough; require at least one strong signal beyond it.
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut focused = String::new();
+    for part in parts {
+        if focused.len() + part.len() > FOCUSED_MAX_CHARS {
+            break;
+        }
+        if !focused.is_empty() {
+            focused.push(' ');
+        }
+        focused.push_str(&part);
+    }
+    Some(focused)
+}
+
+fn is_cjk_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
+    )
+}
+
+pub fn contains_cjk(text: &str) -> bool {
+    text.chars().any(is_cjk_char)
+}
+
+pub fn is_architecture_query(query: &str) -> bool {
+    let lower = query.trim().to_ascii_lowercase();
+    let has_english_question = lower
+        .split_whitespace()
+        .any(|word| matches!(word, "how" | "where" | "what" | "why"));
+    if has_english_question {
+        return true;
+    }
+    let latin_terms = lower
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .filter(|word| word.chars().any(|ch| ch.is_ascii_alphabetic()))
+        .count();
+    latin_terms < 3
+        && [
+            "\u{5982}\u{4f55}",
+            "\u{600e}\u{4e48}",
+            "\u{600e}\u{6837}",
+            "\u{54ea}\u{91cc}",
+            "\u{5728}\u{54ea}",
+            "\u{54ea}\u{4e9b}",
+            "\u{4e3a}\u{4ec0}\u{4e48}",
+        ]
+        .iter()
+        .any(|marker| query.contains(marker))
+}
+
+fn push_cjk_terms(output: &mut Vec<String>, token: &str) {
+    if !token.is_empty() {
+        output.push(token.to_string());
+    }
+}
+
+fn push_script_runs(output: &mut Vec<String>, token: &str) {
+    let mut run = String::new();
+    let mut run_is_cjk: Option<bool> = None;
+    for ch in token.chars() {
+        let is_cjk = is_cjk_char(ch);
+        if run_is_cjk.is_some_and(|previous| previous != is_cjk) {
+            if run_is_cjk == Some(true) {
+                push_cjk_terms(output, &run);
+            } else {
+                output.extend(split_identifier(&run));
+            }
+            run.clear();
+        }
+        run.push(ch);
+        run_is_cjk = Some(is_cjk);
+    }
+    if run_is_cjk == Some(true) {
+        push_cjk_terms(output, &run);
+    } else {
+        output.extend(split_identifier(&run));
+    }
+}
 
 fn split_camel_case(token: &str) -> Vec<String> {
     let chars: Vec<char> = token.chars().collect();
@@ -63,9 +216,77 @@ pub fn split_identifier(token: &str) -> Vec<String> {
 pub fn tokenize(text: &str) -> Vec<String> {
     let mut result = Vec::new();
     for mat in TOKEN_RE.find_iter(text) {
-        result.extend(split_identifier(mat.as_str()));
+        push_script_runs(&mut result, mat.as_str());
     }
     result
+}
+
+/// Tokenize a user query and add high-precision Chinese-to-code aliases.
+/// Index documents continue to use `tokenize`; aliases are query-only so
+/// English code identifiers remain unchanged while Chinese intent can reach
+/// BM25 and path-aware reranking.
+pub fn tokenize_query(text: &str) -> Vec<String> {
+    let mut result = tokenize(text);
+    let latin_terms = result
+        .iter()
+        .filter(|term| term.chars().any(|ch| ch.is_ascii_alphabetic()))
+        .count();
+    if latin_terms >= 3 {
+        return result;
+    }
+    for line in CJK_QUERY_ALIAS_DATA.lines() {
+        let Some((phrase, aliases)) = line.split_once('\t') else {
+            continue;
+        };
+        if !text.contains(phrase) {
+            continue;
+        }
+        for alias in aliases.split(',') {
+            for token in split_identifier(alias) {
+                if !result.contains(&token) {
+                    result.push(token);
+                }
+            }
+        }
+    }
+    result
+}
+
+/// Build a conservative English projection for semantic encoders.
+///
+/// Only phrases in the query alias table trigger projection. Queries without
+/// a high-confidence match stay untouched; matched queries retain ASCII code
+/// terms and aliases while dropping untranslated CJK prose.
+pub fn semantic_query(text: &str) -> String {
+    let mut projected = text.to_string();
+    let mut matched_alias = false;
+    for line in CJK_QUERY_ALIAS_DATA.lines() {
+        let Some((phrase, aliases)) = line.split_once('\t') else {
+            continue;
+        };
+        if projected.contains(phrase) {
+            matched_alias = true;
+            projected = projected.replace(phrase, &format!(" {} ", aliases.replace(',', " ")));
+        }
+    }
+    if !matched_alias {
+        return text.to_string();
+    }
+
+    let mut normalized = String::with_capacity(projected.len());
+    for ch in projected.chars() {
+        if is_cjk_char(ch) || !(ch.is_ascii_alphanumeric() || "_+.#/-".contains(ch)) {
+            normalized.push(' ');
+        } else {
+            normalized.push(ch);
+        }
+    }
+    let normalized = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        text.to_string()
+    } else {
+        normalized
+    }
 }
 
 #[cfg(test)]
@@ -116,5 +337,98 @@ mod tests {
         assert!(tokens.contains(&"sitter".to_string()));
         assert!(tokens.contains(&"기반".to_string()));
         assert!(tokens.contains(&"청킹".to_string()));
+    }
+
+    #[test]
+    fn test_tokenize_chinese_splits_mixed_scripts() {
+        let tokens = tokenize("cache\u{5982}\u{4f55}\u{6821}\u{9a8c}changed");
+        assert!(tokens.contains(&"cache".to_string()));
+        assert!(tokens.contains(&"\u{5982}\u{4f55}\u{6821}\u{9a8c}".to_string()));
+        assert!(tokens.contains(&"changed".to_string()));
+    }
+
+    #[test]
+    fn test_query_aliases_preserve_identifiers_and_add_code_terms() {
+        let tokens = tokenize_query(
+            "\u{5982}\u{4f55}\u{68c0}\u{67e5} cached \u{7d22}\u{5f15}\u{548c}\u{4f9d}\u{8d56}\u{56fe}",
+        );
+        assert!(tokens.contains(&"cached".to_string()));
+        assert!(tokens.contains(&"index".to_string()));
+        assert!(tokens.contains(&"dependency".to_string()));
+        assert!(tokens.contains(&"graph".to_string()));
+    }
+
+    #[test]
+    fn test_query_alias_data_is_well_formed() {
+        for line in CJK_QUERY_ALIAS_DATA.lines() {
+            let (phrase, aliases) = line.split_once('\t').expect("alias row must contain a tab");
+            assert!(!phrase.is_empty());
+            assert!(aliases.split(',').all(|alias| !alias.is_empty()));
+        }
+    }
+
+    #[test]
+    fn test_semantic_query_projects_only_known_cjk_terms() {
+        assert_eq!(
+            semantic_query("如何安装 custom embedding model"),
+            "如何安装 custom embedding model"
+        );
+        assert_eq!(
+            semantic_query("如何 custom embedding model，并配置 SEMBLE_MODEL_PATH"),
+            "custom embedding model config configuration SEMBLE_MODEL_PATH"
+        );
+    }
+
+    #[test]
+    fn test_architecture_query_detects_mixed_chinese_intent() {
+        assert!(is_architecture_query(
+            "search \u{5982}\u{4f55}\u{5904}\u{7406}"
+        ));
+        assert!(!is_architecture_query(
+            "MCP search \u{5982}\u{4f55}\u{5904}\u{7406} path filter"
+        ));
+        assert!(is_architecture_query("how are requests routed?"));
+        assert!(!is_architecture_query("filter_low_scores"));
+    }
+
+    #[test]
+    fn test_focused_query_ignores_short_queries() {
+        assert_eq!(
+            extract_focused_query("merge attrs override combine_nested"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_focused_query_ignores_plain_prose() {
+        let prose = "this is a long report about many things that went wrong and \
+                     nobody knows what happened here at all folks";
+        assert_eq!(extract_focused_query(prose), None);
+    }
+
+    #[test]
+    fn test_focused_query_extracts_title_spans_and_identifiers() {
+        let issue = "merge(combine_attrs='override') does not copy attrs\n\n\
+                     Long body describing the bug in `xarray/core/merge.py` where \
+                     merge_attrs handling keeps a reference instead of copying, see \
+                     combine_nested and Dataset.merge for context.";
+        let focused = extract_focused_query(issue).expect("issue must produce focused query");
+        assert!(focused.starts_with("merge(combine_attrs='override') does not copy attrs"));
+        assert!(focused.contains("xarray/core/merge.py"));
+        assert!(focused.contains("combine_nested"));
+        assert!(focused.contains("Dataset.merge"));
+        assert!(focused.len() <= 400 + focused.split_whitespace().count());
+    }
+
+    #[test]
+    fn test_focused_query_strips_urls_and_domains() {
+        let issue = "Support Post aggregation function pow(f1,f2) to cater for square\n\n\
+                     See the docs at https://druid.apache.org/docs/latest/querying/post-aggregations.html \
+                     and the Math.pow helper in post-aggregations.java for details about it.";
+        let focused = extract_focused_query(issue).expect("issue must produce focused query");
+        assert!(!focused.contains("druid.apache.org"));
+        assert!(!focused.contains("post-aggregations.html"));
+        assert!(focused.contains("Math.pow"));
+        assert!(focused.contains("aggregations.java"));
     }
 }

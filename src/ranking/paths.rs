@@ -1,0 +1,1310 @@
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use once_cell::sync::Lazy;
+use regex::Regex;
+
+use crate::tokens::{is_architecture_query, tokenize};
+use crate::types::Chunk;
+
+const DIRECTORY_WEIGHT: f64 = 0.9;
+const PRECISION_FLOOR: f64 = 0.15;
+const MIN_QUERY_WORD_LEN: usize = 3;
+const MIN_PREFIX_LEN: usize = 4;
+const MAX_PREFIX_GAP: usize = 3;
+const SHORT_PATH_WORDS: &[&str] = &[
+    "c", "cc", "cpp", "go", "id", "ids", "js", "jsx", "kt", "php", "py", "r", "rb", "rs", "ts",
+    "tsx",
+];
+
+const PATH_ALIASES: &[(&str, &[&str])] = &[
+    ("authentication", &["auth"]),
+    ("authorization", &["auth"]),
+    ("cancellation", &["cancel"]),
+    ("configuration", &["config"]),
+    ("credentials", &["auth"]),
+    ("catching", &["catch", "recover", "recovery"]),
+    ("dispatched", &["dispatch"]),
+    ("id", &["ids", "identifier"]),
+    ("identifiers", &["id", "ids", "identifier"]),
+    ("identifier", &["id", "ids"]),
+    ("panics", &["panic", "recover", "recovery"]),
+    ("parsing", &["parse"]),
+    ("queries", &["query"]),
+    ("settling", &["settle"]),
+    ("transformed", &["transform"]),
+    ("validation", &["validate"]),
+    ("validators", &["validator", "validate"]),
+    ("utility", &["util", "utils"]),
+    ("utilities", &["util", "utils"]),
+];
+
+const API_INTENT_WORDS: &[&str] = &[
+    "builder",
+    "builders",
+    "catch",
+    "default",
+    "discriminated",
+    "enum",
+    "map",
+    "nullable",
+    "optional",
+    "pipe",
+    "refine",
+    "transform",
+    "union",
+    "wrapper",
+    "wrappers",
+];
+
+static VERSION_SEGMENT_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)(?:^|/)v([0-9]+)(?:/|$)").unwrap());
+
+const STOPWORDS: &[&str] = &[
+    "about", "after", "again", "also", "and", "are", "before", "does", "for", "from", "how",
+    "into", "that", "the", "their", "there", "these", "this", "what", "when", "where", "which",
+    "with",
+];
+
+fn path_words(path: &str) -> (Vec<String>, HashSet<String>) {
+    let normalised = path.replace('\\', "/");
+    let mut segments = normalised.rsplitn(2, '/');
+    let filename = segments.next().unwrap_or(path);
+    let parent = segments.next().unwrap_or("");
+    let stem = Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(filename);
+    (tokenize(stem), tokenize(parent).into_iter().collect())
+}
+
+fn matches_variant(query_word: &str, path_word: &str) -> Option<f64> {
+    if query_word == path_word {
+        return Some(1.0);
+    }
+    if query_word.len() < MIN_PREFIX_LEN || path_word.len() < MIN_PREFIX_LEN {
+        return None;
+    }
+    let (shorter, longer) = if query_word.len() <= path_word.len() {
+        (query_word, path_word)
+    } else {
+        (path_word, query_word)
+    };
+    if longer.starts_with(shorter) && longer.len() - shorter.len() <= MAX_PREFIX_GAP {
+        Some(shorter.len() as f64 / longer.len() as f64)
+    } else {
+        None
+    }
+}
+
+fn expand_path_query_words(words: impl IntoIterator<Item = String>) -> HashSet<String> {
+    let mut expanded = HashSet::new();
+    for word in words {
+        expanded.insert(word.clone());
+        if let Some((_, aliases)) = PATH_ALIASES.iter().find(|(source, _)| *source == word) {
+            expanded.extend(aliases.iter().map(|alias| (*alias).to_string()));
+        }
+    }
+    expanded
+}
+
+/// Score agreement between natural-language query words and repository paths.
+/// The result is normalised against all distinct files, not just candidates.
+pub fn file_path_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, f64> {
+    let query_words: Vec<String> =
+        expand_path_query_words(tokenize(query).into_iter().filter(|word| {
+            (word.len() >= MIN_QUERY_WORD_LEN || SHORT_PATH_WORDS.contains(&word.as_str()))
+                && !STOPWORDS.contains(&word.as_str())
+        }))
+        .into_iter()
+        .collect();
+    if query_words.is_empty() {
+        return HashMap::new();
+    }
+
+    let mut files: HashMap<String, (Vec<String>, HashSet<String>)> = HashMap::new();
+    for chunk in chunks {
+        files
+            .entry(chunk.file_path.clone())
+            .or_insert_with(|| path_words(&chunk.file_path));
+    }
+    if files.is_empty() {
+        return HashMap::new();
+    }
+
+    let mut document_frequency: HashMap<String, usize> = HashMap::new();
+    for (stem, dirs) in files.values() {
+        let mut words: HashSet<&str> = stem.iter().map(String::as_str).collect();
+        words.extend(dirs.iter().map(String::as_str));
+        for word in words {
+            *document_frequency.entry(word.to_string()).or_default() += 1;
+        }
+    }
+    let file_count = files.len() as f64;
+
+    let mut scores = HashMap::new();
+    for (path, (stem_words, directory_words)) in files {
+        let stem_set: HashSet<&str> = stem_words.iter().map(String::as_str).collect();
+        let stem_len = stem_set.len().max(1) as f64;
+        let mut stem_score = 0.0;
+        let mut dir_score = 0.0;
+        let mut stem_matches = 0.0;
+
+        for query_word in &query_words {
+            for path_word in stem_set
+                .iter()
+                .copied()
+                .chain(directory_words.iter().map(String::as_str))
+            {
+                let Some(weight) = matches_variant(query_word, path_word) else {
+                    continue;
+                };
+                let df = *document_frequency.get(path_word).unwrap_or(&1) as f64;
+                let idf = (1.0 + (file_count - df + 0.5) / (df + 0.5)).ln();
+                if stem_set.contains(path_word) {
+                    stem_score += idf * weight;
+                    stem_matches += weight;
+                } else {
+                    dir_score += idf * weight;
+                }
+            }
+        }
+
+        if stem_score == 0.0 && dir_score == 0.0 {
+            continue;
+        }
+        let coverage = (stem_matches / stem_len).min(1.0);
+        let generic = stem_set.len() <= 2
+            && stem_set.iter().any(|word| {
+                matches!(
+                    *word,
+                    "index" | "main" | "mod" | "lib" | "utils" | "core" | "api"
+                )
+            });
+        let precision = if generic {
+            1.0
+        } else {
+            PRECISION_FLOOR + (1.0 - PRECISION_FLOOR) * coverage
+        };
+        scores.insert(path, stem_score * precision + dir_score * DIRECTORY_WEIGHT);
+    }
+
+    let best = scores.values().copied().fold(0.0, f64::max);
+    if best > 0.0 {
+        for score in scores.values_mut() {
+            *score /= best;
+        }
+    }
+    scores
+}
+
+/// Prefer a language-specific extractor when the query explicitly names a
+/// programming language. Language names are kept separate from general path
+/// scoring so they do not overwhelm unrelated content evidence.
+pub fn language_path_score(query: &str, file_path: &str) -> f64 {
+    let words: HashSet<String> = tokenize(query).into_iter().collect();
+    let language_intent = [
+        "declaration",
+        "declarations",
+        "extract",
+        "extraction",
+        "grammar",
+        "language",
+        "parser",
+        "parsing",
+        "return",
+        "symbols",
+        "syntax",
+    ];
+    if !language_intent.iter().any(|word| words.contains(*word)) {
+        return 0.0;
+    }
+    let normalised = file_path.replace('\\', "/").to_ascii_lowercase();
+    let stem_words = path_words(file_path).0;
+    let languages: &[(&str, &[&str])] = &[
+        ("c", &["c"]),
+        ("cpp", &["cpp", "cc"]),
+        ("go", &["go"]),
+        ("java", &["java"]),
+        ("javascript", &["javascript", "js"]),
+        ("kotlin", &["kotlin", "kt"]),
+        ("php", &["php"]),
+        ("python", &["python", "py"]),
+        ("ruby", &["ruby", "rb"]),
+        ("rust", &["rust", "rs"]),
+        ("swift", &["swift"]),
+        ("typescript", &["typescript", "ts"]),
+    ];
+
+    for (language, aliases) in languages {
+        if !words.contains(*language) && !aliases.iter().any(|alias| words.contains(*alias)) {
+            continue;
+        }
+        if normalised.contains(&format!("/languages/{language}.")) {
+            return 1.0;
+        }
+        if stem_words.iter().any(|word| word == language) {
+            return 0.65;
+        }
+    }
+    0.0
+}
+
+/// Score conventional `id`/`ids` filenames only when the query explicitly
+/// asks about identifiers. This keeps short identifier terms useful without
+/// making every two-letter token participate in general path ranking.
+pub fn identifier_path_score(query: &str, file_path: &str) -> f64 {
+    let words: HashSet<String> = tokenize(query).into_iter().collect();
+    if !words
+        .iter()
+        .any(|word| matches!(word.as_str(), "id" | "ids" | "identifier" | "identifiers"))
+    {
+        return 0.0;
+    }
+    if path_words(file_path)
+        .0
+        .iter()
+        .any(|word| matches!(word.as_str(), "id" | "ids" | "identifier" | "identifiers"))
+    {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// Score files whose stem contains several distinct query concepts. A
+/// multi-word filename is useful evidence for queries such as `ArrayUtils` or
+/// `query-worker`, but single generic words are too common to promote alone.
+struct FilenamePathQuery {
+    topic_words: Vec<String>,
+    query_words: HashSet<String>,
+    acronyms: HashSet<String>,
+    explicit_version: bool,
+    implementation_intent: bool,
+}
+
+fn parse_filename_path_query(query: &str) -> Option<FilenamePathQuery> {
+    let raw_query_words = tokenize(query);
+    let acronym_words = raw_query_words
+        .iter()
+        .filter(|word| {
+            word.len() >= MIN_QUERY_WORD_LEN
+                && !STOPWORDS.contains(&word.as_str())
+                && !matches!(
+                    word.as_str(),
+                    "builder" | "implementation" | "implementations" | "implemented"
+                )
+        })
+        .collect::<Vec<_>>();
+    let mut acronyms = HashSet::new();
+    for width in 2..=4 {
+        for window in acronym_words.windows(width) {
+            let acronym = window
+                .iter()
+                .filter_map(|word| word.chars().next())
+                .collect::<String>();
+            if acronym.len() >= 2 {
+                acronyms.insert(acronym);
+            }
+        }
+    }
+    let topic_words = raw_query_words
+        .iter()
+        .filter(|word| {
+            (word.len() >= MIN_QUERY_WORD_LEN || SHORT_PATH_WORDS.contains(&word.as_str()))
+                && !STOPWORDS.contains(&word.as_str())
+                && !word.starts_with('v')
+                && !matches!(
+                    word.as_str(),
+                    "compatibility" | "classic" | "legacy" | "mcp" | "version"
+                )
+        })
+        .filter(|word| {
+            !raw_query_words.iter().enumerate().any(|(idx, left)| {
+                raw_query_words
+                    .iter()
+                    .skip(idx + 1)
+                    .any(|right| format!("{left}{right}") == **word)
+            })
+        })
+        .take(2)
+        .cloned()
+        .collect::<Vec<_>>();
+    if topic_words.len() < 2 {
+        return None;
+    }
+    let explicit_version = tokenize(query).iter().any(|word| {
+        word.starts_with('v')
+            && word.len() > 1
+            && word[1..].chars().all(|digit| digit.is_ascii_digit())
+    });
+    let query_words = expand_path_query_words(raw_query_words.into_iter().filter(|word| {
+        (word.len() >= MIN_QUERY_WORD_LEN || SHORT_PATH_WORDS.contains(&word.as_str()))
+            && !STOPWORDS.contains(&word.as_str())
+    }));
+    if query_words.len() < 2 {
+        return None;
+    }
+    Some(FilenamePathQuery {
+        topic_words,
+        query_words,
+        acronyms,
+        explicit_version,
+        implementation_intent: {
+            let words = tokenize(query);
+            let names_implementation = words.iter().any(|word| {
+                matches!(
+                    word.as_str(),
+                    "implementation" | "implementations" | "implemented"
+                )
+            });
+            let names_implementation_kind = words.iter().any(|word| {
+                matches!(
+                    word.as_str(),
+                    "adapter"
+                        | "adapters"
+                        | "transport"
+                        | "transports"
+                        | "driver"
+                        | "drivers"
+                        | "backend"
+                        | "frontend"
+                        | "http"
+                        | "xhr"
+                )
+            });
+            names_implementation && names_implementation_kind
+        },
+    })
+}
+
+fn filename_path_score_for_query(query: &FilenamePathQuery, file_path: &str) -> f64 {
+    let normalised = file_path.replace('\\', "/").to_ascii_lowercase();
+    if VERSION_SEGMENT_RE.is_match(&normalised) && !query.explicit_version {
+        return 0.0;
+    }
+    if normalised.contains("/test/")
+        || normalised.contains("/tests/")
+        || normalised.contains("/__tests__/")
+        || normalised.ends_with("_test.rs")
+        || normalised.ends_with("_test.go")
+        || normalised.ends_with(".test.ts")
+        || normalised.ends_with(".test.tsx")
+        || normalised.ends_with(".test.js")
+        || normalised.ends_with(".test.jsx")
+    {
+        return 0.0;
+    }
+
+    let stem_words = path_words(file_path).0;
+    let generic = ["index", "main", "mod", "lib", "core", "api"];
+    let meaningful_stem = stem_words
+        .iter()
+        .filter(|word| !generic.contains(&word.as_str()))
+        .collect::<HashSet<_>>();
+    if query.implementation_intent && meaningful_stem.len() == 1 {
+        let implementation_match = meaningful_stem.iter().any(|stem| {
+            query
+                .query_words
+                .iter()
+                .any(|word| word == *stem && word.len() >= MIN_QUERY_WORD_LEN)
+        });
+        if implementation_match {
+            return 0.85;
+        }
+    }
+    if meaningful_stem.len() == 1
+        && meaningful_stem
+            .iter()
+            .any(|stem| query.acronyms.contains(stem.as_str()))
+    {
+        return 0.9;
+    }
+    if meaningful_stem.len() < 2 {
+        return 0.0;
+    }
+
+    let matched = query
+        .query_words
+        .iter()
+        .filter(|word| meaningful_stem.contains(word))
+        .count();
+    if matched < 2 {
+        return 0.0;
+    }
+    let topic_matches = query.topic_words.iter().all(|word| {
+        expand_path_query_words(std::iter::once(word.clone()))
+            .iter()
+            .any(|candidate| meaningful_stem.contains(candidate))
+    });
+    if topic_matches {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+pub fn filename_path_score(query: &str, file_path: &str) -> f64 {
+    parse_filename_path_query(query)
+        .map(|parsed| filename_path_score_for_query(&parsed, file_path))
+        .unwrap_or(0.0)
+}
+
+/// Batch variant used by search so query parsing is paid once per request.
+pub fn filename_path_scores(query: &str, file_paths: &[&str]) -> HashMap<String, f64> {
+    let Some(parsed) = parse_filename_path_query(query) else {
+        return HashMap::new();
+    };
+    file_paths
+        .iter()
+        .copied()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .filter_map(|file_path| {
+            let score = filename_path_score_for_query(&parsed, file_path);
+            (score > 0.0).then(|| (file_path.to_string(), score))
+        })
+        .collect()
+}
+
+const ACTION_WORDS: &[&str] = &[
+    "binding",
+    "operations",
+    "parsing",
+    "settling",
+    "validation",
+    "validators",
+];
+
+const GENERIC_FILE_SUFFIXES: &[&str] = &["config", "helper", "helpers", "utils", "validator"];
+
+fn action_filename_path_score(query: &str, file_path: &str) -> f64 {
+    let words = tokenize(query);
+    let has_action = words
+        .iter()
+        .any(|word| ACTION_WORDS.contains(&word.as_str()));
+    if !has_action {
+        return 0.0;
+    }
+
+    let stem_words = path_words(file_path).0;
+    let stem_set = stem_words
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let action_tokens = expand_path_query_words(
+        words
+            .iter()
+            .filter(|word| ACTION_WORDS.contains(&word.as_str()))
+            .cloned(),
+    );
+    if action_tokens
+        .iter()
+        .any(|word| stem_set.contains(word.as_str()))
+        || (words.iter().any(|word| word == "json")
+            && words.iter().any(|word| word == "binding")
+            && stem_set.contains("json"))
+    {
+        return 1.0;
+    }
+
+    let first_topic = words.iter().find(|word| {
+        word.len() >= MIN_QUERY_WORD_LEN
+            && !STOPWORDS.contains(&word.as_str())
+            && !matches!(word.as_str(), "how" | "http" | "https")
+    });
+    let Some(first_topic) = first_topic else {
+        return 0.0;
+    };
+    if stem_set.contains(first_topic.as_str())
+        && stem_set
+            .iter()
+            .any(|word| GENERIC_FILE_SUFFIXES.contains(word))
+    {
+        0.75
+    } else {
+        0.0
+    }
+}
+
+pub fn action_filename_path_scores(query: &str, file_paths: &[&str]) -> HashMap<String, f64> {
+    file_paths
+        .iter()
+        .copied()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .filter_map(|file_path| {
+            let score = action_filename_path_score(query, file_path);
+            (score > 0.0).then(|| (file_path.to_string(), score))
+        })
+        .collect()
+}
+
+/// Prefer a package entrypoint for broad architecture questions. A matching
+/// `mod.rs`/`index.*` is the public map of a subsystem, while concrete files
+/// such as `map_request.rs` are better targets when the query names them.
+pub fn module_overview_path_score(query: &str, file_path: &str) -> f64 {
+    if !is_architecture_query(query) {
+        return 0.0;
+    }
+    let normalised = file_path.replace('\\', "/").to_ascii_lowercase();
+    let is_entrypoint = normalised.ends_with("/mod.rs")
+        || normalised.ends_with("/index.ts")
+        || normalised.ends_with("/index.tsx")
+        || normalised.ends_with("/index.js")
+        || normalised.ends_with("/index.jsx")
+        || normalised.ends_with("/__init__.py");
+    if !is_entrypoint {
+        return 0.0;
+    }
+    let parent_words = Path::new(file_path)
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+        .map(tokenize)
+        .unwrap_or_default()
+        .into_iter()
+        .collect::<HashSet<_>>();
+    let generic_parent_words = ["common", "core", "defaults", "lib", "main", "src", "utils"];
+    let ordered_query_words = tokenize(query)
+        .into_iter()
+        .filter(|word| word.len() >= MIN_QUERY_WORD_LEN && !STOPWORDS.contains(&word.as_str()))
+        .flat_map(|word| {
+            let aliases = [
+                ("extractors", vec!["extract", "extractor"]),
+                ("routers", vec!["router", "routing"]),
+                ("routes", vec!["route", "routing"]),
+            ]
+            .into_iter()
+            .find(|(source, _)| *source == word)
+            .map(|(_, aliases)| aliases)
+            .or_else(|| {
+                PATH_ALIASES
+                    .iter()
+                    .find(|(source, _)| *source == word)
+                    .map(|(_, aliases)| aliases.to_vec())
+            })
+            .unwrap_or_default();
+            std::iter::once(word).chain(aliases.into_iter().map(str::to_string))
+        })
+        .collect::<Vec<_>>();
+    let Some(match_index) = ordered_query_words.iter().position(|word| {
+        parent_words.contains(word) && !generic_parent_words.contains(&word.as_str())
+    }) else {
+        return 0.0;
+    };
+    if match_index < 3 {
+        1.25
+    } else {
+        1.0
+    }
+}
+
+/// Prefer the defaults module when a query explicitly combines configuration
+/// defaults with request/response transformation behavior. This is narrower
+/// than the general architecture scorer because `core/mergeConfig.js` is the
+/// better target for config-merging queries without transformers.
+pub fn default_transform_path_score(query: &str, file_path: &str) -> f64 {
+    let words = tokenize(query).into_iter().collect::<HashSet<_>>();
+    let has_default = words.contains("default") || words.contains("defaults");
+    let has_config = words.contains("config") || words.contains("configuration");
+    let has_transform = words.contains("transform")
+        || words.contains("transforms")
+        || words.contains("transformer")
+        || words.contains("transformers")
+        || words.contains("transformed");
+    if !(has_default && has_config && has_transform) {
+        return 0.0;
+    }
+    let normalised = file_path.replace('\\', "/").to_ascii_lowercase();
+    if normalised == "defaults/index.js"
+        || normalised == "defaults/index.ts"
+        || normalised == "defaults/index.tsx"
+        || normalised.ends_with("/defaults/index.js")
+        || normalised.ends_with("/defaults/index.ts")
+        || normalised.ends_with("/defaults/index.tsx")
+    {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// Score explicit implementation and example intent that is difficult to
+/// recover from a short filename alone. These rules require distinctive query
+/// terms and therefore do not affect ordinary semantic queries.
+pub fn focused_intent_path_score(query: &str, file_path: &str) -> f64 {
+    let words = tokenize(query);
+    let normalised = file_path.replace('\\', "/").to_ascii_lowercase();
+    let stem_words = path_words(file_path).0;
+    let stem_set = stem_words
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let is_example = normalised == "examples"
+        || normalised.starts_with("examples/")
+        || normalised.contains("/examples/");
+
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "example" | "examples"))
+        && is_example
+    {
+        let same_file_example = words.contains(&"same".to_string())
+            && words.contains(&"file".to_string())
+            && stem_set.contains("same")
+            && stem_set.contains("file");
+        let stderr_example = words.contains(&"standard".to_string())
+            && words.contains(&"error".to_string())
+            && stem_set.contains("stderr");
+        if same_file_example || stderr_example {
+            return 1.25;
+        }
+        return 0.9;
+    }
+
+    let platform_match = [
+        ("unix", &["unix"][..]),
+        ("windows", &["windows", "win"][..]),
+        ("fallback", &["fallback", "unknown"][..]),
+        ("unsupported", &["unsupported", "unknown"][..]),
+    ]
+    .iter()
+    .any(|(query_term, path_terms)| {
+        words.iter().any(|word| word == query_term)
+            && path_terms.iter().any(|term| stem_set.contains(term))
+    });
+    if platform_match {
+        return 1.0;
+    }
+
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "wrapper" | "wrappers" | "delegates"))
+        && words.iter().any(|word| word == "handle")
+        && (normalised == "lib.rs" || normalised.ends_with("/lib.rs"))
+    {
+        return 1.0;
+    }
+
+    let implementation_query = words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "implementation" | "implementations" | "implemented"
+        )
+    });
+    let architecture_dispatch_query = words.iter().any(|word| word == "architecture")
+        && words.iter().any(|word| word == "dispatch");
+    let module_entry = normalised == "mod.rs"
+        || normalised.ends_with("/mod.rs")
+        || normalised.ends_with("/index.js")
+        || normalised.ends_with("/index.ts")
+        || normalised.ends_with("/index.tsx");
+    if (implementation_query || architecture_dispatch_query) && module_entry {
+        let parent_words = Path::new(file_path)
+            .parent()
+            .and_then(|parent| parent.to_str())
+            .map(tokenize)
+            .unwrap_or_default();
+        let parent_set = parent_words
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>();
+        let meaningful_query = words
+            .iter()
+            .filter(|word| word.len() >= MIN_QUERY_WORD_LEN && !STOPWORDS.contains(&word.as_str()))
+            .collect::<Vec<_>>();
+        let direct_matches = meaningful_query
+            .iter()
+            .filter(|word| parent_set.contains(word.as_str()))
+            .count();
+        let combined_matches = meaningful_query
+            .windows(2)
+            .filter(|pair| parent_set.contains(&format!("{}{}", pair[0], pair[1]).as_str()))
+            .count();
+        let path_matches = direct_matches + combined_matches;
+        if path_matches > 0 {
+            return 1.0 + 0.25 * path_matches.saturating_sub(1).min(2) as f64;
+        }
+    }
+
+    if words.contains(&"whitespace".to_string()) && stem_set.contains("whitespace") {
+        return 1.0;
+    }
+
+    if words.contains(&"unicode".to_string())
+        && (words.contains(&"property".to_string())
+            || words.contains(&"properties".to_string())
+            || words.contains(&"perl".to_string()))
+        && stem_set.contains("unicode")
+    {
+        return 1.0;
+    }
+
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "backtrack" | "backtracking"))
+        && words.iter().any(|word| word == "nfa")
+        && stem_set.contains("backtrack")
+    {
+        return 1.0;
+    }
+
+    if words.contains(&"strategy".to_string())
+        && words.contains(&"fallback".to_string())
+        && stem_set.contains("strategy")
+    {
+        return 1.0;
+    }
+
+    if words.contains(&"prefilter".to_string())
+        && words
+            .iter()
+            .filter(|word| matches!(word.as_str(), "memchr" | "aho" | "corasick" | "teddy"))
+            .count()
+            >= 2
+        && module_entry
+        && stem_set.contains("mod")
+    {
+        return 1.25;
+    }
+    0.0
+}
+
+/// Score a narrow path convention used by libraries that separate public API
+/// builders from their lower-level schema implementations.
+pub fn api_intent_path_score(query: &str, file_path: &str) -> f64 {
+    let words = tokenize(query);
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "classic" | "mini" | "compatibility"))
+    {
+        return 0.0;
+    }
+    let has_api_intent = words
+        .iter()
+        .any(|word| API_INTENT_WORDS.contains(&word.as_str()));
+    if !has_api_intent {
+        return 0.0;
+    }
+    let normalised = file_path.replace('\\', "/").to_ascii_lowercase();
+    if normalised.ends_with("/api.ts")
+        || normalised.ends_with("/api.tsx")
+        || normalised.ends_with("/api.js")
+        || normalised.ends_with("/api.jsx")
+    {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+fn path_version(file_path: &str) -> Option<u32> {
+    VERSION_SEGMENT_RE
+        .captures(&file_path.replace('\\', "/"))
+        .and_then(|captures| captures.get(1))
+        .and_then(|value| value.as_str().parse().ok())
+}
+
+/// Prefer an explicitly requested version, or the newest version when a
+/// repository contains multiple version directories and the query is generic.
+pub fn file_version_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, f64> {
+    let requested = tokenize(query).into_iter().find_map(|word| {
+        word.strip_prefix('v')
+            .filter(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+            .and_then(|digits| digits.parse::<u32>().ok())
+    });
+    let files: HashSet<String> = chunks.iter().map(|chunk| chunk.file_path.clone()).collect();
+    let versions: HashSet<u32> = files
+        .iter()
+        .filter_map(|file_path| path_version(file_path))
+        .collect();
+    if requested.is_none() && versions.len() < 2 {
+        return HashMap::new();
+    }
+    let newest = versions.iter().copied().max();
+
+    files
+        .into_iter()
+        .filter_map(|file_path| {
+            let version = path_version(&file_path)?;
+            let score = if let Some(requested) = requested {
+                if version == requested {
+                    1.0
+                } else {
+                    -1.0
+                }
+            } else if Some(version) == newest {
+                1.0
+            } else {
+                -0.5
+            };
+            Some((file_path, score))
+        })
+        .collect()
+}
+
+/// Apply conventions inside a detected versioned source tree. Generic queries
+/// prefer the canonical `core` implementation, while conversion helpers only
+/// get full weight when the query actually asks about JSON conversion.
+pub fn version_variant_path_score(query: &str, file_path: &str, versioned: bool) -> f64 {
+    let words: HashSet<String> = tokenize(query).into_iter().collect();
+    let normalised = file_path.replace('\\', "/").to_ascii_lowercase();
+    let explicit_variant = words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "classic"
+                | "mini"
+                | "compat"
+                | "compatibility"
+                | "json"
+                | "conversion"
+                | "shape"
+                | "v1"
+                | "v2"
+                | "v3"
+        )
+    });
+    let mut score = 0.0;
+    if versioned && !explicit_variant && normalised.contains("/core/") {
+        score += 1.0;
+    }
+    if normalised.contains("from-json-schema") && !words.contains("json") {
+        score -= 0.2;
+    }
+    score
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(path: &str) -> Chunk {
+        Chunk::new(
+            "fn example() {}".into(),
+            path.into(),
+            1,
+            2,
+            Some("rust".into()),
+        )
+    }
+
+    #[test]
+    fn path_scores_prefer_matching_stem_and_directory() {
+        let chunks = vec![chunk("src/auth/credentials.rs"), chunk("src/router.rs")];
+        let scores = file_path_scores("authentication credentials", &chunks);
+        assert!(
+            scores["src/auth/credentials.rs"] > scores.get("src/router.rs").copied().unwrap_or(0.0)
+        );
+        assert_eq!(scores["src/auth/credentials.rs"], 1.0);
+    }
+
+    #[test]
+    fn path_scores_expand_common_code_abbreviations() {
+        let chunks = vec![chunk("src/auth.py"), chunk("src/sessions.py")];
+        let scores = file_path_scores("authentication mechanisms", &chunks);
+        assert!(!scores.is_empty(), "scores: {scores:?}");
+        assert!(scores.contains_key("src/auth.py"), "scores: {scores:?}");
+        assert!(scores["src/auth.py"] > scores.get("src/sessions.py").copied().unwrap_or(0.0));
+    }
+
+    #[test]
+    fn path_scores_expand_failure_recovery_concepts() {
+        let chunks = vec![chunk("recovery.go"), chunk("router.go")];
+        let scores = file_path_scores("catching runtime panics in request handlers", &chunks);
+        assert_eq!(scores["recovery.go"], 1.0);
+        assert!(!scores.contains_key("router.go"));
+    }
+
+    #[test]
+    fn path_scores_keep_short_language_and_identifier_terms() {
+        let chunks = vec![
+            chunk("src/extraction/languages/go.ts"),
+            chunk("src/router.ts"),
+        ];
+        let scores = file_path_scores("Go declarations and id handling", &chunks);
+        assert_eq!(scores["src/extraction/languages/go.ts"], 1.0);
+    }
+
+    #[test]
+    fn language_path_scores_prefer_language_extractors() {
+        assert_eq!(
+            language_path_score(
+                "extract Python symbols",
+                "src/extraction/languages/python.ts"
+            ),
+            1.0
+        );
+        assert_eq!(
+            language_path_score(
+                "extract Python symbols",
+                "src/resolution/frameworks/python.ts"
+            ),
+            0.65
+        );
+        assert_eq!(
+            language_path_score(
+                "resolve Python module members",
+                "src/resolution/frameworks/python.ts"
+            ),
+            0.0
+        );
+        assert_eq!(
+            language_path_score("graph traversal", "src/graph/traversal.ts"),
+            0.0
+        );
+    }
+
+    #[test]
+    fn identifier_path_score_requires_explicit_identifier_intent() {
+        assert_eq!(
+            identifier_path_score("generate deterministic node id", "kernel/src/ids.rs"),
+            1.0
+        );
+        assert_eq!(
+            identifier_path_score("generate nodes", "kernel/src/ids.rs"),
+            0.0
+        );
+        assert_eq!(identifier_path_score("request id", "src/request.rs"), 0.0);
+    }
+
+    #[test]
+    fn filename_path_score_requires_multiple_meaningful_stem_matches() {
+        assert_eq!(
+            filename_path_score(
+                "array utility operations and safe type conversion",
+                "src/ArrayUtils.java"
+            ),
+            1.0
+        );
+        assert_eq!(
+            filename_path_score(
+                "array utility operations and safe type conversion",
+                "src/TypeUtils.java"
+            ),
+            0.0
+        );
+        assert_eq!(
+            filename_path_score("ZodError structure and issue formatting", "v3/ZodError.ts"),
+            0.0
+        );
+        assert_eq!(
+            filename_path_score("v3 compatibility ZodError", "v3/ZodError.ts"),
+            1.0
+        );
+        assert_eq!(
+            filename_path_score("query worker handles errors", "src/query-worker.ts"),
+            1.0
+        );
+        assert_eq!(
+            filename_path_score("MCP query worker handles errors", "src/query-worker.ts"),
+            1.0
+        );
+        assert_eq!(
+            filename_path_score("utility operations", "src/Utils.java"),
+            0.0
+        );
+    }
+
+    #[test]
+    fn action_filename_score_prefers_specific_action_files() {
+        assert_eq!(
+            action_filename_path_score(
+                "HTTP response settling and status code validation",
+                "core/settle.js"
+            ),
+            1.0
+        );
+        assert_eq!(
+            action_filename_path_score("JSON request binding and validation", "binding/json.go"),
+            1.0
+        );
+        assert_eq!(
+            action_filename_path_score("number parsing with defaults", "math/NumberUtils.java"),
+            0.75
+        );
+        assert_eq!(
+            action_filename_path_score(
+                "HTTP response settling and status code validation",
+                "helpers/HttpStatusCode.js"
+            ),
+            0.0
+        );
+    }
+
+    #[test]
+    fn module_overview_score_requires_broad_query_and_matching_parent() {
+        assert_eq!(
+            module_overview_path_score(
+                "how extractors implement FromRequest",
+                "src/extract/mod.rs"
+            ),
+            1.25
+        );
+        assert_eq!(
+            module_overview_path_score("how routers merge route trees", "src/routing/mod.rs"),
+            1.25
+        );
+        assert_eq!(
+            module_overview_path_score(
+                "how IntoResponse converts handler return values",
+                "src/response/mod.rs"
+            ),
+            1.25
+        );
+        assert_eq!(
+            module_overview_path_score("extractors implement FromRequest", "src/extract/mod.rs"),
+            0.0
+        );
+        assert_eq!(
+            module_overview_path_score(
+                "how extractors implement FromRequest",
+                "src/extract/path.rs"
+            ),
+            0.0
+        );
+    }
+
+    #[test]
+    fn implementation_filename_score_handles_single_adapter_stems() {
+        assert_eq!(
+            filename_path_score("node HTTP adapter implementation", "lib/adapters/http.js"),
+            0.85
+        );
+        assert_eq!(
+            filename_path_score("XHR browser adapter implementation", "lib/adapters/xhr.js"),
+            0.85
+        );
+        assert_eq!(
+            filename_path_score(
+                "reflection-based equals implementation",
+                "src/Reflection.java"
+            ),
+            0.0
+        );
+    }
+
+    #[test]
+    fn filename_score_recognises_query_acronyms() {
+        assert_eq!(
+            filename_path_score("deterministic finite automaton builder", "src/dfa.rs"),
+            0.9
+        );
+        assert_eq!(
+            filename_path_score("data flow analysis builder", "src/dfa.rs"),
+            0.9
+        );
+        assert_eq!(
+            filename_path_score("finite automaton builder", "src/dfa.rs"),
+            0.0
+        );
+    }
+
+    #[test]
+    fn default_transform_score_is_narrow() {
+        assert_eq!(
+            default_transform_path_score(
+                "axios default configuration and request/response transformers",
+                "lib/defaults/index.js"
+            ),
+            1.0
+        );
+        assert_eq!(
+            default_transform_path_score(
+                "axios default configuration and request/response transformers",
+                "defaults/index.js"
+            ),
+            1.0
+        );
+        assert_eq!(
+            default_transform_path_score(
+                "how config defaults are merged before a request is sent",
+                "core/mergeConfig.js"
+            ),
+            0.0
+        );
+        assert_eq!(
+            default_transform_path_score(
+                "axios default configuration and request/response transformers",
+                "core/dispatchRequest.js"
+            ),
+            0.0
+        );
+    }
+
+    #[test]
+    fn focused_intent_score_prefers_specific_platform_and_example_files() {
+        assert_eq!(
+            focused_intent_path_score(
+                "Unix file handle uses device and inode identity",
+                "src/unix.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score("Windows file handle implementation", "src/win.rs"),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "fallback handle for unsupported platforms",
+                "src/unknown.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "example checks whether two paths refer to the same file",
+                "examples/is_same_file.rs"
+            ),
+            1.25
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "example detects whether standard error is a terminal file",
+                "examples/is_stderr.rs"
+            ),
+            1.25
+        );
+    }
+
+    #[test]
+    fn focused_intent_score_handles_wrappers_modules_and_distinctive_files() {
+        assert_eq!(
+            focused_intent_path_score(
+                "cross platform Handle wrapper delegates to platform implementation",
+                "src/lib.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "measure leading and trailing Unicode whitespace bytes",
+                "src/unicode/whitespace.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "byte set search implementation and membership tests",
+                "src/byteset/mod.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "byte set search implementation and membership tests",
+                "src/byteset/scalar.rs"
+            ),
+            0.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "packed Teddy SIMD search implementation",
+                "src/packed/teddy/mod.rs"
+            ),
+            1.25
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "packed Teddy SIMD search implementation",
+                "src/packed/mod.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "x86 SIMD architecture dispatch for memchr",
+                "src/arch/x86_64/mod.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "Unicode property class lookup and Perl character classes",
+                "src/unicode.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "backtracking Thompson NFA search implementation",
+                "src/nfa/thompson/backtrack.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "meta regex strategy selection and fallback",
+                "src/meta/strategy.rs"
+            ),
+            1.0
+        );
+        assert_eq!(
+            focused_intent_path_score(
+                "prefilter chooses memchr Aho Corasick or Teddy search",
+                "src/util/prefilter/mod.rs"
+            ),
+            1.25
+        );
+    }
+
+    #[test]
+    fn api_intent_prefers_public_api_files() {
+        assert_eq!(
+            api_intent_path_score("schema builders and transforms", "src/core/api.ts"),
+            1.0
+        );
+        assert_eq!(
+            api_intent_path_score("classic schema builders", "src/core/api.ts"),
+            0.0
+        );
+        assert_eq!(
+            api_intent_path_score("schema parsing", "src/core/schemas.ts"),
+            0.0
+        );
+    }
+
+    #[test]
+    fn version_scores_honor_explicit_query_version() {
+        let chunks = vec![chunk("src/v3/types.ts"), chunk("src/v4/core/api.ts")];
+        let scores = file_version_scores("classic v3 schema", &chunks);
+        assert_eq!(scores["src/v3/types.ts"], 1.0);
+        assert_eq!(scores["src/v4/core/api.ts"], -1.0);
+    }
+
+    #[test]
+    fn version_scores_prefer_newest_for_generic_queries() {
+        let chunks = vec![chunk("src/v3/types.ts"), chunk("src/v4/core/api.ts")];
+        let scores = file_version_scores("schema builders", &chunks);
+        assert_eq!(scores["src/v3/types.ts"], -0.5);
+        assert_eq!(scores["src/v4/core/api.ts"], 1.0);
+    }
+
+    #[test]
+    fn version_variant_prefers_core_unless_variant_is_explicit() {
+        assert_eq!(
+            version_variant_path_score("schema parsing", "v4/core/schemas.ts", true),
+            1.0
+        );
+        assert_eq!(
+            version_variant_path_score("classic schema", "v4/core/schemas.ts", true),
+            0.0
+        );
+        assert!(
+            version_variant_path_score(
+                "classic string validations",
+                "v4/classic/from-json-schema.ts",
+                true
+            ) < 0.0
+        );
+        assert_eq!(
+            version_variant_path_score(
+                "JSON schema conversion",
+                "v4/core/json-schema-processors.ts",
+                true
+            ),
+            0.0
+        );
+    }
+}
