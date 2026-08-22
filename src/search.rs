@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use ndarray::Array1;
+
 use crate::bm25::Bm25Index;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
@@ -357,6 +359,66 @@ fn merge_focused_view(
 // budget with one verbose chunk; ranking itself is untouched.
 const MAX_REGION_LINES: usize = 150;
 const REGION_CONTEXT_LINES: usize = 10;
+const REGION_WINDOW_LINES: usize = 96;
+const REGION_WINDOW_STEP: usize = 48;
+const MAX_WINDOWS_PER_CHUNK: usize = 12;
+
+fn cosine_similarity(a: &Array1<f32>, b: &Array1<f32>) -> f32 {
+    let norm_a = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm_b = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm_a < 1e-12 || norm_b < 1e-12 {
+        return 0.0;
+    }
+    a.dot(b) / (norm_a * norm_b)
+}
+
+/// Pick the emitted span for a large result chunk by sliding an embedding
+/// window over its content and keeping the region semantically closest to the
+/// query. Falls back to the keyword-densest window when encoding fails.
+fn semantic_region_span(
+    chunk: &Chunk,
+    encoder: &StaticEncoder,
+    query_embedding: &Array1<f32>,
+    match_lines: &[MatchLine],
+) -> (usize, usize) {
+    let chunk_lines = chunk.end_line.saturating_sub(chunk.start_line) + 1;
+    if chunk_lines <= MAX_REGION_LINES {
+        return (chunk.start_line, chunk.end_line);
+    }
+    let lines: Vec<&str> = chunk.content.lines().collect();
+    if lines.is_empty() {
+        return (chunk.start_line, chunk.end_line);
+    }
+    let mut window_texts: Vec<String> = Vec::new();
+    let mut index = 0usize;
+    while index < lines.len() && window_texts.len() < MAX_WINDOWS_PER_CHUNK {
+        let end_index = (index + REGION_WINDOW_LINES).min(lines.len());
+        window_texts.push(lines[index..end_index].join(" "));
+        index += REGION_WINDOW_STEP;
+    }
+    let embeddings = match encoder.encode_batch(&window_texts) {
+        Ok(embeddings) if embeddings.nrows() == window_texts.len() => embeddings,
+        _ => return trimmed_region_span(chunk, match_lines),
+    };
+    let mut best_sim = f32::NEG_INFINITY;
+    let mut best_start_index = 0usize;
+    for (window, embedding) in embeddings.rows().into_iter().enumerate() {
+        let similarity = cosine_similarity(&embedding.to_owned(), query_embedding);
+        if similarity > best_sim {
+            best_sim = similarity;
+            best_start_index = window * REGION_WINDOW_STEP;
+        }
+    }
+    if !best_sim.is_finite() {
+        return trimmed_region_span(chunk, match_lines);
+    }
+    let abs_start = (chunk.start_line + best_start_index).max(chunk.start_line);
+    let abs_end = chunk.start_line + (best_start_index + REGION_WINDOW_LINES).min(lines.len()) - 1;
+    let half_slack = (MAX_REGION_LINES - REGION_WINDOW_LINES) / 2;
+    let start = abs_start.saturating_sub(half_slack).max(chunk.start_line);
+    let end = (abs_end + half_slack).min(chunk.end_line);
+    (start, end)
+}
 
 fn trimmed_region_span(chunk: &Chunk, match_lines: &[MatchLine]) -> (usize, usize) {
     let chunk_lines = chunk.end_line.saturating_sub(chunk.start_line) + 1;
@@ -567,7 +629,8 @@ pub fn search_hybrid(
             let match_lines = find_match_lines(&chunks[idx], query);
             let mut chunk = chunks[idx].clone();
             if focused_view.is_some() {
-                let (start, end) = trimmed_region_span(&chunk, &match_lines);
+                let (start, end) =
+                    semantic_region_span(&chunk, encoder, &query_embedding, &match_lines);
                 chunk.start_line = start;
                 chunk.end_line = end;
             }

@@ -206,6 +206,19 @@ truth core regions, so a line-level localization signal is needed before
 Precision/Recall-line can rise; (2) the top-5 lacks file diversification,
 which caps HitFile.
 
+Update 2026-08-22 (follow-up agent, part 3): weakness (1) was probed with an
+embedding-sliding-window region selector (`semantic_region_span`: 96-line
+windows, step 48, max 12 per chunk, batch-encoded, falls back to the keyword
+window). Outcome on dev702 vs keyword-window trim: nDCG@100 +0.013,
+nDCG@300 +0.021, nDCG@500 +0.012, hit_region/FUH flat-to-positive, strict-core
+and regression121 untouched, latency neutral after batching (single-window
+encode had cost +1.4s and was replaced by `encode_batch`). Verdict: kept, but
+the marginal gain confirms that static chunk embeddings barely discriminate
+line-level relevance - meaningfully raising Precision/Recall-line needs a
+different mechanism (e.g. trajectory-style lexical anchors or a stronger local
+model), which remains open along with file diversification (HitFile ceiling
+from rank 6-10 promotions measured at only ~+0.02).
+
 ## Exact pilot snapshots
 
 The 31 instance IDs, repositories, and base commits are recorded below so the
