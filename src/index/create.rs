@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::bm25::Bm25Index;
 use crate::chunking::chunk_source;
-use crate::encoder::{SemanticIndex, StaticEncoder};
+use crate::encoder::StaticEncoder;
 use crate::file_walker::{filter_extensions, language_for_path, walk_files};
 use crate::graph::DependencyGraph;
 use crate::tokens::tokenize;
@@ -50,7 +50,7 @@ pub fn create_index_from_path(
     ignore: Option<&HashSet<String>>,
     include_text_files: bool,
     display_root: &Path,
-) -> Result<(Bm25Index, SemanticIndex, Vec<Chunk>, DependencyGraph)> {
+) -> Result<(Bm25Index, ndarray::Array2<f32>, Vec<Chunk>, DependencyGraph)> {
     let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
     let started = Instant::now();
     let exts = filter_extensions(extensions, include_text_files);
@@ -105,10 +105,11 @@ pub fn create_index_from_path(
     }
 
     let texts: Vec<String> = chunks.iter().map(|c| c.content.clone()).collect();
-    let embeddings = encoder
+    // Raw, un-normalized embeddings: normalization belongs to SemanticIndex
+    // alone so cached and freshly built indexes behave identically.
+    let raw_embeddings = encoder
         .encode_batch(&texts)
         .context("Failed to encode chunks")?;
-    let semantic_index = SemanticIndex::new(embeddings);
     if timing {
         eprintln!(
             "[semble_rs timing] encode_semantic={}ms",
@@ -128,5 +129,5 @@ pub fn create_index_from_path(
         );
     }
 
-    Ok((bm25_index, semantic_index, chunks, graph))
+    Ok((bm25_index, raw_embeddings, chunks, graph))
 }

@@ -12,7 +12,7 @@ use crate::file_walker::{filter_extensions, walk_files};
 use crate::graph::DependencyGraph;
 use crate::types::Chunk;
 
-pub(crate) const CACHE_VERSION: u32 = 1;
+pub(crate) const CACHE_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -28,7 +28,9 @@ pub(crate) struct CachedIndex {
     pub include_text_files: bool,
     pub files: Vec<FileStamp>,
     pub chunks: Vec<Chunk>,
-    pub embeddings: Vec<Vec<f32>>,
+    /// Row count times `embedding_dim`; raw values live in the sidecar file.
+    pub embedding_count: usize,
+    pub embedding_dim: usize,
     pub graph: DependencyGraph,
 }
 
@@ -102,6 +104,42 @@ pub(crate) fn save(path: &Path, index: &CachedIndex) -> Result<()> {
     Ok(())
 }
 
+/// Embeddings live in a raw little-endian f32 sidecar next to the JSON cache:
+/// text float serialization dominated warm-start latency on large repos.
+pub(crate) fn embeddings_sidecar_path(path: &Path) -> PathBuf {
+    path.with_extension("embeddings.f32le")
+}
+
+pub(crate) fn save_embeddings_raw_flat(path: &Path, values: &[f32]) -> Result<()> {
+    let mut bytes = Vec::with_capacity(values.len() * 4);
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_extension("f32le.tmp");
+    fs::write(&temp, bytes)?;
+    fs::rename(temp, path)?;
+    Ok(())
+}
+
+pub(crate) fn load_embeddings_raw(path: &Path, count: usize, dim: usize) -> Option<Vec<f32>> {
+    if count == 0 || dim == 0 || count % dim != 0 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() != count * 4 {
+        return None;
+    }
+    Some(
+        bytes
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,7 +163,8 @@ mod tests {
             include_text_files: false,
             files: stamp.clone(),
             chunks: Vec::new(),
-            embeddings: Vec::new(),
+            embedding_count: 0,
+            embedding_dim: 0,
             graph: DependencyGraph::new(),
         };
         let cache = path.join("cache.json");
@@ -151,5 +190,23 @@ mod tests {
             "removing the added source restores the stamp"
         );
         let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn embeddings_sidecar_round_trip() {
+        let path = std::env::temp_dir().join(format!(
+            "semble-emb-test-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock before epoch")
+                .as_nanos()
+        ));
+        let values: Vec<f32> = vec![0.5, -1.25, 2.0, 1.0, 0.0, -0.75];
+        save_embeddings_raw_flat(&path, &values).expect("save sidecar");
+        let loaded = load_embeddings_raw(&path, values.len(), 3).expect("load sidecar");
+        assert_eq!(loaded, values);
+        // Truncated or oversized sidecars must be rejected, not silently used.
+        assert!(load_embeddings_raw(&path, values.len() + 1, 3).is_none());
+        let _ = fs::remove_file(path);
     }
 }

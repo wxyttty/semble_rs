@@ -80,10 +80,21 @@ impl SemanticIndex {
             anyhow::bail!("cached semantic index rows have inconsistent dimensions");
         }
         let flat: Vec<f32> = rows.into_iter().flatten().collect();
-        let embeddings =
-            Array2::from_shape_vec((if dim == 0 { 0 } else { flat.len() / dim }, dim), flat)
-                .context("failed to reshape cached semantic index")?;
-        Ok(Self { embeddings })
+        Self::from_flat(flat, dim)
+    }
+
+    pub fn from_flat(values: Vec<f32>, dim: usize) -> anyhow::Result<Self> {
+        if dim == 0 {
+            return Ok(Self {
+                embeddings: Array2::zeros((0, 0)),
+            });
+        }
+        if values.len() % dim != 0 {
+            anyhow::bail!("flat embeddings are not divisible by dimension");
+        }
+        let embeddings = Array2::from_shape_vec((values.len() / dim, dim), values)
+            .context("failed to reshape flat embeddings")?;
+        Ok(Self::new(embeddings))
     }
 
     pub fn query(

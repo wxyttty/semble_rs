@@ -71,7 +71,16 @@ impl SembleIndex {
             {
                 return None;
             }
-            let semantic_index = SemanticIndex::from_rows(payload.embeddings).ok()?;
+            let semantic_index = if payload.embedding_count > 0 {
+                let values = cache::load_embeddings_raw(
+                    &cache::embeddings_sidecar_path(&cache_path),
+                    payload.embedding_count,
+                    payload.embedding_dim,
+                )?;
+                SemanticIndex::from_flat(values, payload.embedding_dim).ok()?
+            } else {
+                SemanticIndex::from_flat(Vec::new(), 0).ok()?
+            };
             let mut graph = payload.graph;
             graph.rebuild_reverse_index();
             Some((payload.chunks, semantic_index, graph))
@@ -91,7 +100,7 @@ impl SembleIndex {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=0");
                 }
-                let (bm25_index, semantic_index, chunks, graph) = create_index_from_path(
+                let (bm25_index, raw_embeddings, chunks, graph) = create_index_from_path(
                     &path,
                     &encoder,
                     extensions,
@@ -100,17 +109,33 @@ impl SembleIndex {
                     &path,
                 )?;
                 if let Some(files) = stamp {
-                    let payload = cache::CachedIndex {
-                        version: cache::CACHE_VERSION,
-                        model_id: encoder.model_id().to_string(),
-                        include_text_files,
-                        files,
-                        chunks: chunks.clone(),
-                        embeddings: semantic_index.to_rows(),
-                        graph: graph.clone(),
-                    };
-                    let _ = cache::save(&cache_path, &payload);
+                    // Sidecar first: a JSON cache must never point at a
+                    // missing or truncated embedding file. Raw embeddings are
+                    // stored so a cache hit normalizes exactly once, matching
+                    // the fresh-build path bit for bit.
+                    let dim = raw_embeddings.ncols();
+                    let count = raw_embeddings.nrows() * dim;
+                    let flat: Vec<f32> = raw_embeddings.iter().copied().collect();
+                    if cache::save_embeddings_raw_flat(
+                        &cache::embeddings_sidecar_path(&cache_path),
+                        &flat,
+                    )
+                    .is_ok()
+                    {
+                        let payload = cache::CachedIndex {
+                            version: cache::CACHE_VERSION,
+                            model_id: encoder.model_id().to_string(),
+                            include_text_files,
+                            files,
+                            chunks: chunks.clone(),
+                            embedding_count: count,
+                            embedding_dim: dim,
+                            graph: graph.clone(),
+                        };
+                        let _ = cache::save(&cache_path, &payload);
+                    }
                 }
+                let semantic_index = SemanticIndex::new(raw_embeddings);
                 (bm25_index, semantic_index, chunks, graph)
             };
 
@@ -184,13 +209,14 @@ impl SembleIndex {
             &resolved,
         );
 
-        let (bm25_index, semantic_index, chunks, graph) = match result {
+        let (bm25_index, raw_embeddings, chunks, graph) = match result {
             Ok(r) => r,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&tmp_dir);
                 return Err(e);
             }
         };
+        let semantic_index = SemanticIndex::new(raw_embeddings);
 
         let file_sizes = compute_file_sizes(&resolved, &chunks);
         let (file_mapping, language_mapping) = build_mappings(&chunks);

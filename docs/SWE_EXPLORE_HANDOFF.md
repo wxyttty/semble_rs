@@ -219,6 +219,24 @@ different mechanism (e.g. trajectory-style lexical anchors or a stronger local
 model), which remains open along with file diversification (HitFile ceiling
 from rank 6-10 promotions measured at only ~+0.02).
 
+Update 2026-08-22 (follow-up agent, part 4): latency optimization with
+rank-level equivalence. (1) The disk index cache now stores raw un-normalized
+embeddings in a little-endian f32 sidecar (`index-*.embeddings.f32le`,
+CACHE_VERSION 2) instead of JSON float text: warm cache-hit on matplotlib
+dropped from ~805 ms to ~540 ms and the cache file from 33 MB to 13+5.5 MB.
+Storing raw values is required for bit-faithfulness: caching normalized rows
+double-normalized on load and shifted scores by one f32 ulp. Cold-vs-warm
+outputs are now identical in files, spans, and match lines; scores can differ
+in the last decimal without changing ranks. (2) `apply_semantic_regions`
+batch-encodes sliding windows once for the top five results only (the
+SWE-Explore protocol and all region metrics read exactly those five); deeper
+results keep full chunk spans. Solo steady-state query latency for long issue
+queries dropped 65-80 percent (matplotlib 2587->531 ms, django 2211->782 ms,
+astropy 4575->913 ms). Under the 4-way parallel bench harness the p50 only
+moved 3250->3103 ms because worker contention dominates there. Verified:
+regression121 per-task ranks bit-identical, dev702 strict core Top-1/Hit@5/MRR
+identical, official metrics within noise (precision +0.024, nDCG@500 -0.012).
+
 ## Exact pilot snapshots
 
 The 31 instance IDs, repositories, and base commits are recorded below so the
