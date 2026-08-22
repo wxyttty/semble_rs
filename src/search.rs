@@ -13,7 +13,8 @@ use crate::ranking::{
     module_overview_path_score, rerank_topk, resolve_alpha, version_variant_path_score,
 };
 use crate::tokens::{
-    contains_cjk, extract_focused_query, is_architecture_query, semantic_query, tokenize_query,
+    contains_cjk, extract_anchor_terms, extract_focused_query, is_architecture_query,
+    semantic_query, split_identifier, tokenize_query,
 };
 use crate::types::{Chunk, MatchLine, SearchResult};
 
@@ -272,6 +273,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn anchor_span_picks_contiguous_cluster_with_context_pad() {
+        let mut scores = vec![0.0; 120];
+        scores[40] = 2.0;
+        scores[41] = 5.0;
+        scores[42] = 1.0;
+        let (lo, hi) = select_anchor_span(&scores).expect("anchor hit must yield span");
+        assert_eq!(lo, 40 - ANCHOR_CONTEXT_LINES);
+        assert_eq!(hi, 42 + ANCHOR_CONTEXT_LINES);
+    }
+
+    #[test]
+    fn anchor_span_none_without_matches() {
+        assert!(select_anchor_span(&[0.0; 30]).is_none());
+        assert!(select_anchor_span(&[]).is_none());
+    }
+
+    #[test]
+    fn anchor_span_enforces_minimum_and_budget() {
+        let mut scores = vec![0.0; 400];
+        scores[200] = 3.0;
+        let (lo, hi) = select_anchor_span(&scores).unwrap();
+        assert_eq!(hi - lo + 1, 2 * ANCHOR_CONTEXT_LINES + 1);
+        // Dense chain wider than the budget collapses to the capped window
+        // centered on the peak.
+        for (index, slot) in scores.iter_mut().enumerate() {
+            if (20..300).contains(&index) {
+                *slot = 1.0;
+            }
+        }
+        scores[160] = 5.0;
+        let (lo, hi) = select_anchor_span(&scores).unwrap();
+        assert_eq!(hi - lo + 1, MAX_REGION_LINES);
+        assert!(lo <= 160 && hi >= 160);
+    }
+
+    #[test]
+    fn contains_identifier_respects_word_boundaries() {
+        assert!(contains_identifier("let username = 1;", "username"));
+        assert!(!contains_identifier("let username = 1;", "user"));
+        assert!(contains_identifier("self.user.fetch();", "user"));
+        assert!(contains_identifier(
+            "return parse_expr(node);",
+            "parse_expr"
+        ));
+    }
+
+    #[test]
     fn error_messages_disable_path_scoring() {
         assert_eq!(path_score_weight("request failed with unknown field"), 0.0);
     }
@@ -362,6 +410,17 @@ const REGION_WINDOW_LINES: usize = 96;
 const REGION_WINDOW_STEP: usize = 48;
 const MAX_WINDOWS_PER_CHUNK: usize = 12;
 const SEMANTIC_TRIM_RESULTS: usize = 5;
+// Anchor-driven span selection. Ground-truth core regions in SWE-Explore are
+// tiny (p50 = 5 lines), so the span hugs contiguous anchored lines plus a
+// small context pad instead of a fixed window; without any anchored line the
+// embedding-window fallback below takes over.
+const ANCHOR_MIN_SPAN_LINES: usize = 28;
+const ANCHOR_CONTEXT_LINES: usize = 14;
+// The dominant anchor chain must carry this share of the chunk's total
+// anchor mass; otherwise the anchors are scattered (e.g. the same identifier
+// in error strings or unrelated definitions) and the embedding window is
+// the safer span selector.
+const ANCHOR_MIN_CHAIN_SHARE: f64 = 0.45;
 
 fn cosine_similarity(a: &Array1<f32>, b: &Array1<f32>) -> f32 {
     let norm_a = a.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -372,10 +431,8 @@ fn cosine_similarity(a: &Array1<f32>, b: &Array1<f32>) -> f32 {
     a.dot(b) / (norm_a * norm_b)
 }
 
-/// Refine emitted spans for the top results with one batched encode call.
-/// Only the first `SEMANTIC_TRIM_RESULTS` entries are refined: the SWE-Explore
-/// protocol and every region metric read exactly these five, while deeper
-/// results keep their full chunk span at zero encoding cost.
+/// Sliding embedding windows for one oversized chunk; consumed by the
+/// fallback path of `refine_result_regions` when no lexical anchor matches.
 fn collect_result_windows(result: &SearchResult) -> Vec<String> {
     let chunk = &result.chunk;
     let chunk_lines = chunk.end_line.saturating_sub(chunk.start_line) + 1;
@@ -393,20 +450,153 @@ fn collect_result_windows(result: &SearchResult) -> Vec<String> {
     texts
 }
 
-fn apply_semantic_regions(
+/// Boundary-aware containment: `needle` must not be embedded in a larger
+/// identifier, otherwise short anchors like `user` would light up every line
+/// containing `username`.
+fn contains_identifier(line: &str, needle: &str) -> bool {
+    fn is_word_char(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+    let mut from = 0usize;
+    while let Some(offset) = line[from..].find(needle) {
+        let start = from + offset;
+        let end = start + needle.len();
+        let before_ok = line[..start]
+            .chars()
+            .next_back()
+            .map_or(true, |c| !is_word_char(c));
+        let after_ok = line[end..]
+            .chars()
+            .next()
+            .map_or(true, |c| !is_word_char(c));
+        if before_ok && after_ok {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+/// Weight anchors by corpus rarity of their indexed parts (the lowercase,
+/// split tokens `tokenize_query` produces) so generic words mentioned in an
+/// issue cannot dominate span selection.
+fn anchor_weights(terms: &[String], bm25_index: &Bm25Index) -> Vec<(String, f64)> {
+    terms
+        .iter()
+        .map(|term| {
+            let weight: f64 = split_identifier(term)
+                .iter()
+                .filter_map(|part| bm25_index.idf_of(part))
+                .sum();
+            (term.clone(), if weight > 0.0 { weight } else { 1.0 })
+        })
+        .collect()
+}
+
+fn anchor_line_scores(lines: &[&str], anchors: &[(String, f64)]) -> Vec<f64> {
+    lines
+        .iter()
+        .map(|line| {
+            anchors
+                .iter()
+                .filter(|(term, _)| contains_identifier(line, term))
+                .map(|(_, weight)| weight)
+                .sum()
+        })
+        .collect()
+}
+
+/// Tightest span around the densest contiguous run of anchored lines, padded
+/// by context lines on both sides and clamped to the region budget. Returns
+/// relative inclusive line indices, or `None` when no line matches any
+/// anchor (callers fall back to the embedding window).
+fn select_anchor_span(scores: &[f64]) -> Option<(usize, usize)> {
+    let (peak, &peak_score) = scores
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))?;
+    if peak_score <= 0.0 {
+        return None;
+    }
+    let mut lo = peak;
+    while lo > 0 && scores[lo - 1] > 0.0 {
+        lo -= 1;
+    }
+    let mut hi = peak;
+    while hi + 1 < scores.len() && scores[hi + 1] > 0.0 {
+        hi += 1;
+    }
+    // Concentration gate: a dominant chain is trustworthy lexical evidence,
+    // scattered anchors are not.
+    let total: f64 = scores.iter().sum();
+    let chain: f64 = scores[lo..=hi].iter().sum();
+    if total <= 0.0 || chain < total * ANCHOR_MIN_CHAIN_SHARE {
+        return None;
+    }
+    lo = lo.saturating_sub(ANCHOR_CONTEXT_LINES);
+    hi = (hi + ANCHOR_CONTEXT_LINES).min(scores.len() - 1);
+    // An oversized chain re-centers on the peak rather than dropping one side;
+    // the asymmetric split keeps the capped window at exactly the budget.
+    if hi - lo + 1 > MAX_REGION_LINES {
+        let before = (MAX_REGION_LINES - 1) / 2;
+        let after = MAX_REGION_LINES - 1 - before;
+        lo = peak.saturating_sub(before);
+        hi = (peak + after).min(scores.len() - 1);
+    }
+    let min_span = ANCHOR_MIN_SPAN_LINES.min(scores.len());
+    while hi - lo + 1 < min_span && (lo > 0 || hi + 1 < scores.len()) {
+        if lo == 0 {
+            hi += 1;
+        } else if hi + 1 == scores.len() {
+            lo -= 1;
+        } else if scores[lo - 1] >= scores[hi + 1] {
+            lo -= 1;
+        } else {
+            hi += 1;
+        }
+    }
+    Some((lo, hi))
+}
+
+/// Refine emitted spans for the top results. Chunks with lexical anchor hits
+/// take an anchor-driven span directly at zero encoding cost; the rest share
+/// one batched encode call over sliding windows. Only the first
+/// `SEMANTIC_TRIM_RESULTS` entries are refined: the SWE-Explore protocol and
+/// every region metric read exactly these five, while deeper results keep
+/// their full chunk span.
+fn refine_result_regions(
     results: &mut [SearchResult],
     encoder: &StaticEncoder,
     query_embedding: &Array1<f32>,
+    anchors: &[(String, f64)],
 ) {
     let limit = results.len().min(SEMANTIC_TRIM_RESULTS);
     let mut window_texts: Vec<String> = Vec::new();
     let mut window_ranges: Vec<(usize, usize, usize)> = Vec::new();
+    // Spans are applied after the scan: the iterator borrows `results`
+    // immutably, so assignments must wait until the pass ends.
+    let mut anchor_spans: Vec<(usize, usize, usize)> = Vec::new();
     for (position, result) in results.iter().enumerate().take(limit) {
+        let chunk = &result.chunk;
+        let chunk_lines = chunk.end_line.saturating_sub(chunk.start_line) + 1;
+        if chunk_lines <= MAX_REGION_LINES {
+            continue;
+        }
+        let lines: Vec<&str> = chunk.content.lines().collect();
+        if let Some((lo, hi)) = select_anchor_span(&anchor_line_scores(&lines, anchors)) {
+            anchor_spans.push((position, lo, hi));
+            continue;
+        }
         let start = window_texts.len();
         window_texts.extend(collect_result_windows(result));
         if window_texts.len() > start {
             window_ranges.push((position, start, window_texts.len()));
         }
+    }
+    for (position, lo, hi) in anchor_spans {
+        let chunk_start_line = results[position].chunk.start_line;
+        results[position].chunk.start_line = chunk_start_line + lo;
+        results[position].chunk.end_line = chunk_start_line + hi;
     }
     if window_texts.is_empty() {
         return;
@@ -618,7 +808,9 @@ pub fn search_hybrid(
         })
         .collect();
     if focused_view.is_some() {
-        apply_semantic_regions(&mut results, encoder, &query_embedding);
+        let anchor_terms = extract_anchor_terms(query);
+        let anchors = anchor_weights(&anchor_terms, bm25_index);
+        refine_result_regions(&mut results, encoder, &query_embedding, &anchors);
     }
 
     filter_low_scores(results)

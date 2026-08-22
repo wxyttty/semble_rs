@@ -92,4 +92,11 @@ impl Bm25Index {
     pub fn num_docs(&self) -> usize {
         self.num_docs
     }
+
+    /// IDF weight of a token as computed at index time. Exposed for region
+    /// refinement so lexical anchors can be weighted by corpus rarity without
+    /// duplicating the document-frequency statistics.
+    pub fn idf_of(&self, term: &str) -> Option<f64> {
+        self.idf.get(term).copied()
+    }
 }

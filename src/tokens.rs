@@ -90,6 +90,50 @@ pub fn extract_focused_query(query: &str) -> Option<String> {
     Some(focused)
 }
 
+// Anchors shorter than this are mostly prose fragments; longer than the
+// focused cap they would be whole sentences rather than identifiers.
+const ANCHOR_MIN_CHARS: usize = 4;
+const ANCHOR_MAX_TERMS: usize = 40;
+
+/// Extract individual identifier anchors (code spans, paths, dotted names,
+/// snake_case, camelCase) from issue-style queries for line-level span
+/// selection. Unlike `extract_focused_query` this returns raw terms instead
+/// of a joined sub-query and never gates on word count: callers treat empty
+/// output as "no lexical evidence", not "no behaviour change".
+pub fn extract_anchor_terms(query: &str) -> Vec<String> {
+    let cleaned = FOCUS_URL_RE.replace_all(query, " ");
+    let cleaned = FOCUS_DOMAIN_RE.replace_all(&cleaned, " ");
+    let mut candidates: Vec<&str> = Vec::new();
+    for regex in [
+        &FOCUS_SNAKE_RE,
+        &FOCUS_CAMEL_RE,
+        &FOCUS_DOTTED_RE,
+        &FOCUS_PATH_RE,
+        &FOCUS_CODE_SPAN_RE,
+    ] {
+        for mat in regex.find_iter(&cleaned) {
+            candidates.push(mat.as_str());
+        }
+    }
+    // Structured identifier patterns come first so prose-heavy code spans
+    // cannot crowd real identifiers out of the term cap.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut terms: Vec<String> = Vec::new();
+    for candidate in candidates {
+        let term = candidate.trim();
+        if term.len() < ANCHOR_MIN_CHARS || term.len() > FOCUSED_MAX_CHARS {
+            continue;
+        }
+        if seen.insert(term.to_lowercase()) {
+            terms.push(term.to_string());
+        }
+        if terms.len() >= ANCHOR_MAX_TERMS {
+            break;
+        }
+    }
+    terms
+}
+
 fn is_cjk_char(ch: char) -> bool {
     matches!(
         ch,
@@ -404,6 +448,34 @@ mod tests {
         let prose = "this is a long report about many things that went wrong and \
                      nobody knows what happened here at all folks";
         assert_eq!(extract_focused_query(prose), None);
+    }
+
+    #[test]
+    fn test_anchor_terms_prefers_structured_identifiers() {
+        let issue = concat!(
+            "Broken when calling parse_expr twice; ",
+            "see src/parser/core.rs and config.option_name. ",
+            "The configOptionName field is never reset.",
+        );
+        let terms = extract_anchor_terms(issue);
+        assert!(terms.contains(&"parse_expr".to_string()));
+        assert!(terms.contains(&"config.option_name".to_string()));
+        assert!(terms.contains(&"configOptionName".to_string()));
+        assert!(terms.iter().any(|t| t.ends_with("core.rs")));
+    }
+
+    #[test]
+    fn test_anchor_terms_dedupes_case_insensitively_and_skips_short() {
+        let issue = "uses abc and User_ID plus user_id again";
+        let terms = extract_anchor_terms(issue);
+        assert_eq!(
+            terms
+                .iter()
+                .filter(|t| t.eq_ignore_ascii_case("user_id"))
+                .count(),
+            1
+        );
+        assert!(!terms.iter().any(|t| t == "abc"));
     }
 
     #[test]

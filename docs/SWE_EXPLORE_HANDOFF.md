@@ -237,6 +237,52 @@ moved 3250->3103 ms because worker contention dominates there. Verified:
 regression121 per-task ranks bit-identical, dev702 strict core Top-1/Hit@5/MRR
 identical, official metrics within noise (precision +0.024, nDCG@500 -0.012).
 
+Update 2026-08-23 (follow-up agent): anchor-driven span selection replaced
+the embedding window as the primary line-level localizer. New measurement:
+GT core regions are tiny (57.1% have <=10 lines, region p50 = 5 lines;
+per-instance GT core lines p50 ~= 886 > the 500-line budget), so small
+precise spans win gain-per-line under budgeted nDCG while fixed windows
+waste budget. A probe over pilot31 showed identifiers extracted from the
+issue (code spans/paths/dotted/snake/camel) are 3.5x denser inside GT core
+regions than outside, but only 40% of regions contain any anchored line -
+so anchors became the primary signal with the embedding window kept as
+fallback. Implementation: `extract_anchor_terms` (src/tokens.rs),
+`Bm25Index::idf_of` (src/bm25.rs), and `refine_result_regions` /
+`select_anchor_span` (src/search.rs): per-line IDF-weighted anchor scores,
+tightest span around the dominant contiguous anchored-line run padded by
+context lines, clamped to MAX_REGION_LINES, gated by a concentration rule -
+the chain must carry ANCHOR_MIN_CHAIN_SHARE of the chunk's total anchor
+mass or the chunk falls back to the embedding window (scattered anchors,
+e.g. the same identifier in error strings or unrelated definitions, were
+measured as catastrophic mislocations). Spans only change start/end lines:
+file ranks are structurally untouched.
+
+Dev702 variant sweep vs HEAD baseline (all: strict-core ranks identical,
+regression121 bit-identical):
+
+| variant | min/context/share | precision | recall_line | nDCG@100 | nDCG@500 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A | 8/6/- | -0.0597 | -0.0213 | +0.1492 | +0.0066 |
+| B | 28/14/- | -0.0477 | -0.0176 | +0.1461 | +0.0102 |
+| C | 48/24/- | -0.0378 | -0.0133 | +0.1404 | +0.0109 |
+| D | 28/14/0.60 | -0.0074 | -0.0022 | +0.0280 | +0.0063 |
+| **E (kept)** | 28/14/0.45 | **-0.0156** | **-0.0047** | **+0.0516** | **+0.0076** |
+
+E also moves region_hit5 +0.85pt, hit_region_rate +0.4pt, first_useful_hit
++1.1pt, noise_region -0.5pt; HitFile unchanged. Accepted under the same
+trade-off precedent as the earlier issue-aware trim (ranking quality over
+line recall), at ~10x smaller recall cost. Per-instance attribution drove
+the concentration gate: without it 139 instances lost precision (worst
+~-0.93 where embedding windows had been near-perfect and anchors lit up
+error strings), while the gate keeps most small-budget nDCG gains.
+Rejected: multi-anchor emission per file (evaluator dedupes predictions by
+path and reads one contiguous span per result; disjoint spans cannot be
+expressed without breaking the adapter contract); AST boundary snapping
+(deferred; expected second-order vs peak correctness). Remaining weakness:
+some mislocated peaks pass the share gate; a stronger local relevance model
+or trajectory-style verification remains open, as does top-5 file
+diversification.
+
 ## Exact pilot snapshots
 
 The 31 instance IDs, repositories, and base commits are recorded below so the
