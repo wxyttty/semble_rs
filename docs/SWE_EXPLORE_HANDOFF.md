@@ -189,6 +189,23 @@ Top-1 +10; region Hit@5 -4. The 121-query suite is bit-identical
 `benchmarks/swe_explore/results/multiview_{dual09,v4}_dev702.json`,
 `benchmarks/regression121/results/multiview_v4.json`.
 
+Update 2026-08-22 (follow-up agent, part 2): official paper metrics were added
+to `evaluate.py` (per-instance `official` block and `summary.official`).
+Standing of semble_rs on dev702 against paper Table 6 tiers: far above
+classical retrieval (HitFile 0.300 vs BM25 0.079 / TF-IDF 0.140; nDCG@500
+0.541 vs 0.132-0.223), below every agentic explorer (Kimi-K2.6 0.509/0.739,
+Sonnet-4.5 0.535/0.802, GPT-5.4-mini 0.649/0.924 HitFile/nDCG@500): the
+best-of-retrieval tier, not yet competitive with agentic explorers. The
+issue-aware region trim (`trimmed_region_span`, active only when
+`extract_focused_query` fires) raised nDCG@300 +0.160 and nDCG@500 +0.136 at
+the cost of line recall (-0.101) and F1 (-0.063); strict-core ranks and the
+121-query suite are untouched. Rejected trim variants: median-window and
+multi-cluster-cover (equal or worse than densest-window). Remaining
+weaknesses, in priority order: (1) query-match lines align poorly with ground
+truth core regions, so a line-level localization signal is needed before
+Precision/Recall-line can rise; (2) the top-5 lacks file diversification,
+which caps HitFile.
+
 ## Exact pilot snapshots
 
 The 31 instance IDs, repositories, and base commits are recorded below so the

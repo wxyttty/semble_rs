@@ -353,6 +353,56 @@ fn merge_focused_view(
     }
 }
 
+// Emitted regions are capped so explorers do not exhaust a reader's line
+// budget with one verbose chunk; ranking itself is untouched.
+const MAX_REGION_LINES: usize = 150;
+const REGION_CONTEXT_LINES: usize = 10;
+
+fn trimmed_region_span(chunk: &Chunk, match_lines: &[MatchLine]) -> (usize, usize) {
+    let chunk_lines = chunk.end_line.saturating_sub(chunk.start_line) + 1;
+    if match_lines.is_empty() || chunk_lines <= MAX_REGION_LINES {
+        return (chunk.start_line, chunk.end_line);
+    }
+    let mut lines: Vec<usize> = match_lines.iter().map(|m| m.line).collect();
+    lines.sort_unstable();
+    // Cover every query-matched cluster when their spread fits the cap so
+    // sibling core regions are not amputated; otherwise tighten around the
+    // median match.
+    let spread = lines[lines.len() - 1].saturating_sub(lines[0]) + 2 * REGION_CONTEXT_LINES;
+    if spread <= MAX_REGION_LINES {
+        let start = lines[0]
+            .saturating_sub(REGION_CONTEXT_LINES)
+            .max(chunk.start_line);
+        let end = (lines[lines.len() - 1] + REGION_CONTEXT_LINES).min(chunk.end_line);
+        return (start, end);
+    }
+    let center = lines[lines.len() / 2];
+    let _ = center;
+    // Slide a capped window over the chunk and keep the one containing the
+    // most matched lines; densest query evidence beats the median guess.
+    let mut best_start = chunk.start_line;
+    let mut best_count = 0usize;
+    let mut cursor = chunk.start_line;
+    let last_start = chunk.end_line.saturating_sub(MAX_REGION_LINES - 1);
+    while cursor <= last_start {
+        let window_end = cursor + MAX_REGION_LINES - 1;
+        let count = lines
+            .iter()
+            .filter(|&&line| line >= cursor && line <= window_end)
+            .count();
+        if count > best_count {
+            best_count = count;
+            best_start = cursor;
+        }
+        cursor += 10;
+    }
+    let start = best_start
+        .saturating_sub(REGION_CONTEXT_LINES)
+        .max(chunk.start_line);
+    let end = (best_start + MAX_REGION_LINES - 1 + REGION_CONTEXT_LINES).min(chunk.end_line);
+    (start, end)
+}
+
 pub fn search_hybrid(
     query: &str,
     encoder: &StaticEncoder,
@@ -365,6 +415,9 @@ pub fn search_hybrid(
     graph: Option<&DependencyGraph>,
 ) -> Vec<SearchResult> {
     let alpha_weight = resolve_alpha(query, alpha);
+    // Long issue-style queries explore under a line budget, so their emitted
+    // regions are trimmed around query matches; short queries keep full chunks.
+    let focused_view = extract_focused_query(query);
     // Keep a wider candidate pool than the final result count.  A file may
     // have many chunks, and a narrow chunk-level pool can exclude the only
     // relevant chunk before file-level reranking has a chance to select it.
@@ -413,10 +466,10 @@ pub fn search_hybrid(
         let bm = norm_bm25.get(&idx).copied().unwrap_or(0.0);
         combined.insert(idx, alpha_weight * sem + (1.0 - alpha_weight) * bm);
     }
-    if let Some(focused) = extract_focused_query(query) {
+    if let Some(focused) = focused_view.as_deref() {
         merge_focused_view(
             &mut combined,
-            &focused,
+            focused,
             encoder,
             semantic_index,
             bm25_index,
@@ -512,8 +565,14 @@ pub fn search_hybrid(
         .into_iter()
         .map(|(idx, score)| {
             let match_lines = find_match_lines(&chunks[idx], query);
+            let mut chunk = chunks[idx].clone();
+            if focused_view.is_some() {
+                let (start, end) = trimmed_region_span(&chunk, &match_lines);
+                chunk.start_line = start;
+                chunk.end_line = end;
+            }
             SearchResult {
-                chunk: chunks[idx].clone(),
+                chunk,
                 score,
                 match_lines,
             }
