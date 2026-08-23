@@ -325,6 +325,21 @@ a semantic-similarity filter on candidate terms is the untested variant).
 Also rejected with evidence: top-10 seat deduplication (results are already
 one chunk per file).
 
+Update 2026-08-23 (follow-up agent, part 3): the seed-expansion family is
+closed after a second measured failure. Dependency-graph second-hop
+promotion (top-3 seed files push neighbors into the pool at 0.35/0.25 of
+the seed score, gated on the focused view, cap 6/seed, pool-resident
+low-rank neighbors lifted) moved dev702 by less than noise on every metric
+(top-5 changed in only 24/702 instances, all deltas within +/-0.14pt) and
+was removed. Diagnosis: graph and index share one source of truth, so a
+seed file's direct neighbors are almost always already captured by hybrid
+retrieval; the instances still missing core files pick the wrong entry
+point entirely (wrong subsystem/examples-vs-source), and no hop from a
+wrong entry reaches the right files. Combined with the PRF rejection this
+closes untargeted expansion: future gains in file recall must come from
+better entry-point ranking (query understanding, path/intent signals), not
+from propagating scores outward from whatever ranked first.
+
 ## Exact pilot snapshots
 
 The 31 instance IDs, repositories, and base commits are recorded below so the
