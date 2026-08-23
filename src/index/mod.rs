@@ -73,13 +73,22 @@ impl SembleIndex {
         let cache_path = cache::cache_path(&path, encoder.model_id(), content_scope_tag(content_scope));
         let stamp = cache::source_stamp(&path, extensions, ignore, content_scope);
         let cached = stamp.as_ref().and_then(|stamp| {
+            let load_started = Instant::now();
             let payload = cache::load(&cache_path)?;
+            if timing {
+                eprintln!("[semble_rs timing] cache_json_parse={}ms", load_started.elapsed().as_millis());
+            }
             if payload.version != cache::CACHE_VERSION
                 || payload.model_id != encoder.model_id()
                 || payload.content_scope != content_scope_tag(content_scope)
                 || payload.files != *stamp
             {
                 return None;
+            }
+            let embed_started = Instant::now();
+            let loaded_bm25 = Bm25Index::load_binary(&cache::bm25_sidecar_path(&cache_path));
+            if timing {
+                eprintln!("[semble_rs timing] warm_bm25_load={}", loaded_bm25.is_some());
             }
             let semantic_index = if payload.embedding_count > 0 {
                 let values = cache::load_embeddings_raw(
@@ -91,21 +100,47 @@ impl SembleIndex {
             } else {
                 SemanticIndex::from_flat(Vec::new(), 0).ok()?
             };
+            if timing {
+                eprintln!("[semble_rs timing] embeddings_load_normalize={}ms", embed_started.elapsed().as_millis());
+            }
+            let graph_started = Instant::now();
             let mut graph = payload.graph;
             graph.rebuild_reverse_index();
-            Some((payload.chunks, semantic_index, graph))
+            if timing {
+                eprintln!("[semble_rs timing] graph_rebuild={}ms", graph_started.elapsed().as_millis());
+            }
+            Some((payload.chunks, semantic_index, graph, loaded_bm25))
         });
 
         let (bm25_index, semantic_index, chunks, graph) =
-            if let Some((chunks, semantic_index, graph)) = cached {
+            if let Some((chunks, semantic_index, graph, loaded_bm25)) = cached {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=1");
                 }
-                let bm25_docs: Vec<Vec<String>> = chunks
-                    .iter()
-                    .map(|chunk| crate::tokens::tokenize(&create::enrich_for_bm25_for_cache(chunk)))
-                    .collect();
-                (Bm25Index::new(&bm25_docs), semantic_index, chunks, graph)
+                let bm25_index = match loaded_bm25 {
+                    Some(index) => index,
+                    None => {
+                        // Sidecar missing or unreadable (e.g. cache written by
+                        // an older build): rebuild once and persist for later.
+                        let started = Instant::now();
+                        let bm25_docs: Vec<Vec<String>> = chunks
+                            .iter()
+                            .map(|chunk| {
+                                crate::tokens::tokenize(&create::enrich_for_bm25_for_cache(chunk))
+                            })
+                            .collect();
+                        let index = Bm25Index::new(&bm25_docs);
+                        let _ = index.save_binary(&cache::bm25_sidecar_path(&cache_path));
+                        if timing {
+                            eprintln!(
+                                "[semble_rs timing] warm_bm25_rebuild={}ms",
+                                started.elapsed().as_millis(),
+                            );
+                        }
+                        index
+                    }
+                };
+                (bm25_index, semantic_index, chunks, graph)
             } else {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=0");
@@ -126,6 +161,7 @@ impl SembleIndex {
                     let dim = raw_embeddings.ncols();
                     let count = raw_embeddings.nrows() * dim;
                     let flat: Vec<f32> = raw_embeddings.iter().copied().collect();
+                    let _ = bm25_index.save_binary(&cache::bm25_sidecar_path(&cache_path));
                     if cache::save_embeddings_raw_flat(
                         &cache::embeddings_sidecar_path(&cache_path),
                         &flat,

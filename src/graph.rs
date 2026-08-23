@@ -78,11 +78,21 @@ impl DependencyGraph {
             Some(t) => t,
             None => return,
         };
-        let root = tree.root_node();
+        self.add_file_node(file_path, source, language, &tree.root_node());
+    }
 
-        let symbols = extract_symbols(source, language, &root);
-        let raw_imports = extract_imports(source, language, &root);
-        let package_name = extract_package(source, language, &root);
+    /// Same as `add_file` but reuses an already-parsed tree, so the chunker
+    /// and the graph share one parse instead of paying for it twice.
+    pub fn add_file_node(
+        &mut self,
+        file_path: &str,
+        source: &str,
+        language: &str,
+        root: &Node,
+    ) {
+        let symbols = extract_symbols(source, language, root);
+        let raw_imports = extract_imports(source, language, root);
+        let package_name = extract_package(source, language, root);
 
         self.files.insert(
             file_path.to_string(),

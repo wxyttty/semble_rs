@@ -134,11 +134,18 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
     }
 }
 
-fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<(Vec<ChunkBoundary>, Vec<(String, usize)>)> {
+/// Parse `source` with the grammar for `language`; the single tree feeds both
+/// chunk-boundary detection and symbol extraction, so callers never pay for
+/// the same file's parse twice.
+pub fn parse_source(source: &str, language: &str) -> Option<tree_sitter::Tree> {
     let ts_lang = get_language(language)?;
     let mut parser = Parser::new();
     parser.set_language(&ts_lang).ok()?;
-    let tree = parser.parse(source, None)?;
+    parser.parse(source, None)
+}
+
+fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<(Vec<ChunkBoundary>, Vec<(String, usize)>)> {
+    let tree = parse_source(source, language)?;
     let root = tree.root_node();
     // Declarations come from the same single parse as the boundaries.
     let definitions = collect_definitions(&root, language, source.as_bytes());
@@ -339,18 +346,60 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
     if source.trim().is_empty() {
         return Vec::new();
     }
+    match language.and_then(|lang| Some((parse_source(source, lang)?, lang))) {
+        Some((tree, lang)) => chunk_from_tree_root(source, file_path, language, &tree.root_node(), lang),
+        None => build_line_fallback_chunks(source, file_path, language),
+    }
+}
 
-    let (boundaries, declared) = match language.and_then(|lang| chunk_with_tree_sitter(source, lang)) {
-        Some((bounds, defs)) => (bounds, defs),
-        // The line fallback has no tree to read declaration names off.
-        None => (
-            chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS),
-            Vec::new(),
-        ),
-    };
+fn build_line_fallback_chunks(source: &str, file_path: &str, language: Option<&str>) -> Vec<Chunk> {
+    let (boundaries, declared) = (
+        chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS),
+        Vec::new(),
+    );
+    assemble_chunks(source, file_path, language, &boundaries, &declared)
+}
+
+pub fn chunk_from_tree_root(
+    source: &str,
+    file_path: &str,
+    language: Option<&str>,
+    root: &tree_sitter::Node,
+    lang: &str,
+) -> Vec<Chunk> {
+    let definitions = collect_definitions(root, lang, source.as_bytes());
+    let mut def_starts: Vec<usize> = Vec::new();
+    let mut cursor = root.walk();
+    for child in root.children(&mut cursor) {
+        if is_definition_node(lang, &child) {
+            def_starts.push(child.start_byte());
+        }
+    }
+    if def_starts.is_empty() {
+        return build_line_fallback_chunks(source, file_path, language);
+    }
+    let mut boundaries: Vec<ChunkBoundary> = Vec::new();
+    for (i, &start) in def_starts.iter().enumerate() {
+        let end = if i + 1 < def_starts.len() { def_starts[i + 1] } else { source.len() };
+        let actual_start = if i == 0 { 0 } else { start };
+        if actual_start < end {
+            boundaries.push(ChunkBoundary { start: actual_start, end });
+        }
+    }
+    let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
+    assemble_chunks(source, file_path, language, &merged, &definitions)
+}
+
+fn assemble_chunks(
+    source: &str,
+    file_path: &str,
+    language: Option<&str>,
+    boundaries: &[ChunkBoundary],
+    declared: &[(String, usize)],
+) -> Vec<Chunk> {
 
     let mut chunks = Vec::new();
-    for boundary in &boundaries {
+    for boundary in boundaries {
         let end_index = boundary.end.max(boundary.start);
         let text = &source[boundary.start..end_index];
 
@@ -371,7 +420,7 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
 
         if !declared.is_empty() {
             let last = chunks.last_mut().expect("chunk was just pushed");
-            for (name, line) in &declared {
+            for (name, line) in declared.iter() {
                 if (start_line..=end_line).contains(line) {
                     last.symbols.push(name.clone());
                     last.symbol_lines.push(*line);

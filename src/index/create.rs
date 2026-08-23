@@ -65,38 +65,97 @@ pub fn create_index_from_path(
 
     let mut chunks: Vec<Chunk> = Vec::new();
     let mut graph = DependencyGraph::new();
+    let mut parse_ms: u128 = 0;
+    let mut graph_ms: u128 = 0;
+    let mut io_ms: u128 = 0;
+    let mut pre_ms: u128 = 0;
+    let mut extend_ms: u128 = 0;
+    let loop_started = Instant::now();
+    const SLOW_FILE_MS: u128 = 50;
 
     for file_path in &files {
+        let io_started = Instant::now();
         let metadata = match file_path.metadata() {
             Ok(m) => m,
             Err(_) => continue,
         };
         if metadata.len() > MAX_FILE_BYTES {
+            io_ms += io_started.elapsed().as_millis();
             continue;
         }
+        let read_started = io_started;
         let source = match std::fs::read_to_string(file_path) {
             Ok(s) => s,
             Err(_) => continue,
         };
+        io_ms += read_started.elapsed().as_millis();
+        let skip_chunks = std::env::var_os("SEMBLE_RS_SKIP_CHUNKS").is_some();
+        let file_started = Instant::now();
         let language = language_for_path(file_path);
         let chunk_path = file_path
             .strip_prefix(display_root)
             .unwrap_or(file_path)
             .to_string_lossy()
             .to_string();
-        chunks.extend(chunk_source(&source, &chunk_path, language));
-
-        if let Some(lang) = language {
-            graph.add_file(&chunk_path, &source, lang);
+        // One parse per file feeds both the chunker and the dependency graph;
+        // parsing twice was ~40% of cold index time.
+        let tree = language.and_then(|lang| crate::chunking::parse_source(&source, lang));
+        match (&tree, language) {
+            (Some(tree), Some(lang)) if !skip_chunks => {
+                chunks.extend(crate::chunking::chunk_from_tree_root(
+                    &source,
+                    &chunk_path,
+                    language,
+                    &tree.root_node(),
+                    lang,
+                ));
+                if std::env::var_os("SEMBLE_RS_SKIP_GRAPH").is_none() {
+                    graph.add_file_node(&chunk_path, &source, lang, &tree.root_node());
+                }
+            }
+            _ => {
+                if !skip_chunks {
+                    chunks.extend(chunk_source(&source, &chunk_path, language));
+                }
+                if let Some(lang) = language {
+                    if std::env::var_os("SEMBLE_RS_SKIP_GRAPH").is_none() {
+                        graph.add_file(&chunk_path, &source, lang);
+                    }
+                }
+            }
         }
+        let file_elapsed = file_started.elapsed().as_millis();
+        if file_elapsed > SLOW_FILE_MS {
+            eprintln!(
+                "[semble_rs timing] slow_file={}ms {}",
+                file_elapsed,
+                file_path.display()
+            );
+        }
+        parse_ms += file_elapsed;
+    }
+    if timing {
+        eprintln!(
+            "[semble_rs timing] file_loop_total={}ms",
+            loop_started.elapsed().as_millis()
+        );
+        eprintln!(
+            "[semble_rs timing] chunk_parse={}ms vec_extend={}ms graph_add={}ms io={}ms",
+            parse_ms, extend_ms, graph_ms, io_ms,
+        );
     }
 
     if chunks.is_empty() {
         bail!("No supported files found under {}", path.display());
     }
 
+    let resolve_started = Instant::now();
     graph.resolve_dependencies();
     if timing {
+        eprintln!(
+            "[semble_rs timing] graph_resolve_deps={}ms",
+            resolve_started.elapsed().as_millis()
+        );
         eprintln!(
             "[semble_rs timing] parse_chunks_graph={}ms chunks={}",
             started.elapsed().as_millis(),

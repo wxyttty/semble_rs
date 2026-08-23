@@ -596,3 +596,31 @@ Method note for future rounds: bumping CACHE_VERSION alone does not
 invalidate a stale cache when only extraction logic changes between local
 runs of the same version - clear ~/Library/Caches/semble_rs/ when judging
 extraction changes, or ranks silently come from the old payload.
+
+Update 2026-08-23 (follow-up agent, part 7): latency profiling and fixes.
+Instrumented breakdown on the django snapshot (49MB, 3020 files, 5875
+chunks) exposed two hotspots; both fixed with zero quality movement
+(regression121 ranks bit-identical, dev702 identical to the declaration-
+line round):
+
+1. Warm-start BM25 rebuild: every query re-tokenized all chunks into a
+   fresh Bm25Index (~450ms, 66% of warm end-to-end). BM25 now persists to a
+   little-endian binary sidecar (`index-*.bm25.bin`, ~6MB django) written
+   once at build time and mmap-read on warm starts (CACHE_VERSION 4).
+   Warm from_path_total 680ms -> ~200ms (-70%); regression121 p50
+   101ms -> 76ms (-25%).
+2. Double parse in cold indexing: `graph.add_file` re-ran tree-sitter over
+   source the chunker had just parsed. `parse_source` +
+   `chunk_from_tree_root` + `graph.add_file_node` now share one parse.
+   Cold build_total 4.24s -> 3.57s (-16%); remaining split: chunk_parse
+   518ms, graph_add 0ms (merged), graph_resolve 188ms, encode_semantic
+   ~740ms (model-bound), bm25 build ~450ms.
+
+Profiling method note: wall-clock segment timers inside the file loop
+under-reported by ~50% because Instant spans missed allocator/scheduler
+time between statements - trust whole-loop totals and process-level
+`/usr/bin/time`, and bisect with skip-env toggles rather than trusting
+segment sums. Diagnostic timing instrumentation is retained behind
+SEMBLE_RS_TIMING=1. Remaining known costs: encoder/model load ~55ms per
+process, encode_semantic ~740ms cold (model2vec-bound), line_budget and
+declaration-line features verified inert or positive on dev702.

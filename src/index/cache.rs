@@ -12,9 +12,9 @@ use crate::file_walker::{filter_extensions_scoped, walk_files};
 use crate::graph::DependencyGraph;
 use crate::types::Chunk;
 
-// v3: Chunk carries symbols/symbol_lines from the syntax tree; bump forces
-// a rebuild so the defines-discrimination fast path sees populated sets.
-pub(crate) const CACHE_VERSION: u32 = 3;
+// v4: BM25 postings persisted to a binary sidecar; warm starts load it
+// instead of re-tokenizing every chunk (was ~450ms on django-sized repos).
+pub(crate) const CACHE_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -110,6 +110,10 @@ pub(crate) fn save(path: &Path, index: &CachedIndex) -> Result<()> {
 /// text float serialization dominated warm-start latency on large repos.
 pub(crate) fn embeddings_sidecar_path(path: &Path) -> PathBuf {
     path.with_extension("embeddings.f32le")
+}
+
+pub(crate) fn bm25_sidecar_path(path: &Path) -> PathBuf {
+    path.with_extension("bm25.bin")
 }
 
 pub(crate) fn save_embeddings_raw_flat(path: &Path, values: &[f32]) -> Result<()> {

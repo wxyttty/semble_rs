@@ -1,4 +1,7 @@
 use std::collections::HashMap;
+use std::fs;
+use std::io::{Cursor, Read};
+use std::path::Path;
 
 pub struct Bm25Index {
     postings: HashMap<String, Vec<(usize, f32)>>,
@@ -98,5 +101,114 @@ impl Bm25Index {
     /// duplicating the document-frequency statistics.
     pub fn idf_of(&self, term: &str) -> Option<f64> {
         self.idf.get(term).copied()
+    }
+
+    /// Persist the index to a little-endian binary sidecar so warm starts skip
+    /// re-tokenizing every chunk (upstream semble freezes postings to CSR for
+    /// the same reason). Layout: magic, header, doc lengths, then one record
+    /// per term carrying its idf and posting list.
+    pub fn save_binary(&self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
+
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"SBBM25\x01");
+        buf.extend_from_slice(&(self.num_docs as u64).to_le_bytes());
+        buf.extend_from_slice(&self.avg_dl.to_le_bytes());
+        buf.extend_from_slice(&self.k1.to_le_bytes());
+        buf.extend_from_slice(&self.b.to_le_bytes());
+        buf.extend_from_slice(&(self.doc_lengths.len() as u64).to_le_bytes());
+        for len in &self.doc_lengths {
+            buf.extend_from_slice(&len.to_le_bytes());
+        }
+        // Deterministic term order keeps saves reproducible for tests.
+        let mut terms: Vec<(&String, &f64)> = self.idf.iter().collect();
+        terms.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        buf.extend_from_slice(&(terms.len() as u64).to_le_bytes());
+        for (term, idf) in terms {
+            let bytes = term.as_bytes();
+            buf.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            buf.extend_from_slice(bytes);
+            buf.extend_from_slice(&idf.to_le_bytes());
+            let plist = self.postings.get(term).map(Vec::as_slice).unwrap_or(&[]);
+            buf.extend_from_slice(&(plist.len() as u32).to_le_bytes());
+            for (doc_id, tf) in plist {
+                buf.extend_from_slice(&(*doc_id as u32).to_le_bytes());
+                buf.extend_from_slice(&tf.to_le_bytes());
+            }
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("tmp");
+        fs::File::create(&tmp)?.write_all(&buf)?;
+        fs::rename(tmp, path)
+    }
+
+    pub fn load_binary(path: &Path) -> Option<Self> {
+        let raw = fs::read(path).ok()?;
+        let mut cur = Cursor::new(raw.as_slice());
+        let mut magic = [0u8; 7];
+        cur.read_exact(&mut magic).ok()?;
+        if &magic != b"SBBM25\x01" {
+            return None;
+        }
+        let read_u64 = |c: &mut Cursor<&[u8]>| -> Option<u64> {
+            let mut b = [0u8; 8];
+            c.read_exact(&mut b).ok()?;
+            Some(u64::from_le_bytes(b))
+        };
+        let read_u32 = |c: &mut Cursor<&[u8]>| -> Option<u32> {
+            let mut b = [0u8; 4];
+            c.read_exact(&mut b).ok()?;
+            Some(u32::from_le_bytes(b))
+        };
+        let read_f32 = |c: &mut Cursor<&[u8]>| -> Option<f32> {
+            let mut b = [0u8; 4];
+            c.read_exact(&mut b).ok()?;
+            Some(f32::from_le_bytes(b))
+        };
+        let read_f64 = |c: &mut Cursor<&[u8]>| -> Option<f64> {
+            let mut b = [0u8; 8];
+            c.read_exact(&mut b).ok()?;
+            Some(f64::from_le_bytes(b))
+        };
+
+        let num_docs = read_u64(&mut cur)? as usize;
+        let avg_dl = read_f32(&mut cur)?;
+        let k1 = read_f32(&mut cur)?;
+        let b = read_f32(&mut cur)?;
+        let doc_len_len = read_u64(&mut cur)? as usize;
+        let mut doc_lengths = Vec::with_capacity(doc_len_len);
+        for _ in 0..doc_len_len {
+            doc_lengths.push(read_f32(&mut cur)?);
+        }
+        let terms_len = read_u64(&mut cur)? as usize;
+        let mut postings: HashMap<String, Vec<(usize, f32)>> = HashMap::with_capacity(terms_len);
+        let mut idf: HashMap<String, f64> = HashMap::with_capacity(terms_len);
+        for _ in 0..terms_len {
+            let tlen = read_u32(&mut cur)? as usize;
+            let mut tb = vec![0u8; tlen];
+            cur.read_exact(&mut tb).ok()?;
+            let term = String::from_utf8(tb).ok()?;
+            let term_idf = read_f64(&mut cur)?;
+            let plen = read_u32(&mut cur)? as usize;
+            let mut plist = Vec::with_capacity(plen);
+            for _ in 0..plen {
+                let doc_id = read_u32(&mut cur)? as usize;
+                let tf = read_f32(&mut cur)?;
+                plist.push((doc_id, tf));
+            }
+            idf.insert(term.clone(), term_idf);
+            postings.insert(term, plist);
+        }
+        Some(Self {
+            postings,
+            idf,
+            doc_lengths,
+            avg_dl,
+            num_docs,
+            k1,
+            b,
+        })
     }
 }

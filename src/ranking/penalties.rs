@@ -79,8 +79,6 @@ const NON_CODE_PENALTY: f64 = 0.2;
 // purpose; extensionless build definitions are code by convention. Both are
 // exempt from the slot penalty.
 const AGENT_CONTRACT_FILENAMES: &[&str] = &["agents.md", "claude.md"];
-const CODE_CONVENTION_FILENAMES: &[&str] =
-    &["makefile", "gnumakefile", "dockerfile", "containerfile"];
 
 fn is_code_path(file_path: &str) -> bool {
     let name = file_path.replace('\\', "/");
