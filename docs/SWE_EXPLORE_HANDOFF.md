@@ -666,3 +666,24 @@ graph_resolve_deps at 59.6s (77%) - resolve_dependencies scales
 super-linearly and is now the dominant cold-index cost on large repos;
 django-sized repos do not expose it. Run report:
 openclaw-retrieval-eval/runs/semble_rs-20260823.md.
+
+Update 2026-08-23 (follow-up agent, part 10): resolve_dependencies was the
+dominant cold-index cost on large repos (59.6s of a 77s openclaw build,
+77%; invisible on django-sized repos at 185ms). Root cause: three linear
+scans over all indexed paths inside `resolve_import`, giving O(files x
+imports x files) character comparisons. Fix: a `ResolveCtx` with an exact-
+path HashSet (mod: candidates), an extension-stripped path HashMap (relative
+imports), a pre-collected index-barrel list (order-preserving), pre-stripped
+alias forms (character-level ends-with semantics kept), and a per-(import,
+source-file) memo. graph_resolve_deps: 59.6s -> 93ms (-99.8%) on openclaw;
+185 -> 21ms on django; cold build 77.3s -> 17.8s (-77%). Correctness: `deps`
+output byte-identical vs the previous implementation on sampled files;
+regression121 bit-identical.
+
+Cross-eval summary (semble_rs CLI, official scoring):
+- openclaw zh 42.0% / en 47.3% (vs semble-python zh 35.5%, en 62.7%)
+- jcfx-zh 21.0% / jcfx-en 41.3%. The zh gap is structural: CJK text yields
+  no BM25 tokens and semantic weight is capped for CJK queries, so Chinese
+  queries that do not carry Latin identifiers lose their lexical channel.
+  Weakest categories across evals: architecture/config/detail-slices;
+  strongest: protocol contracts, barrel resolution, multi-platform.

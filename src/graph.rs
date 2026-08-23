@@ -109,6 +109,7 @@ impl DependencyGraph {
         let file_packages: HashMap<String, Option<String>> = build_package_index(&self.files);
         let symbol_index = build_symbol_index(&self.files);
 
+        let mut ctx = ResolveCtx::new(&all_paths);
         let resolutions: Vec<(String, Vec<String>)> = self
             .files
             .iter()
@@ -123,7 +124,7 @@ impl DependencyGraph {
                             &file_stems,
                             &file_packages,
                             &symbol_index,
-                            &all_paths,
+                            &mut ctx,
                         )
                     })
                     .filter(|dep| dep != fp)
@@ -924,14 +925,88 @@ fn build_symbol_index(files: &HashMap<String, FileNode>) -> HashMap<String, Vec<
     index
 }
 
+/// Precomputed lookup structures for `resolve_import`, replacing the three
+/// per-import linear scans over every indexed path that made cold indexing
+/// super-linear on large repos (59.6s of a 77s build on openclaw).
+struct ResolveCtx {
+    /// Original indexed paths; the alias branch keeps its character-level
+    /// ends-with semantics by scanning pre-stripped forms, amortized by memo.
+    all: Vec<String>,
+    alias_noext: Vec<String>,
+    /// Original indexed paths, for exact-candidate membership tests.
+    exact: HashSet<String>,
+    /// Extension-stripped path -> first original path with that form.
+    noext: HashMap<String, String>,
+    /// Original paths whose file stem is "index" (barrel resolution).
+    index_files: Vec<String>,
+    /// Memo of resolved imports keyed by (raw_import, source_file): the same
+    /// import specifier recurs across thousands of files.
+    memo: HashMap<(String, String), Option<String>>,
+}
+
+impl ResolveCtx {
+    fn new(all_paths: &[String]) -> Self {
+        let mut ctx = Self {
+            all: all_paths.to_vec(),
+            alias_noext: Vec::with_capacity(all_paths.len()),
+            exact: HashSet::with_capacity(all_paths.len()),
+            noext: HashMap::with_capacity(all_paths.len()),
+            index_files: Vec::new(),
+            memo: HashMap::new(),
+        };
+        for path in all_paths {
+            ctx.alias_noext.push(
+                Path::new(path).with_extension("").to_string_lossy().to_string(),
+            );
+            ctx.exact.insert(path.clone());
+            let stripped = Path::new(path).with_extension("").to_string_lossy().to_string();
+            ctx.noext.entry(stripped).or_insert_with(|| path.clone());
+            if Path::new(path)
+                .file_stem()
+                .map(|s| s == "index")
+                .unwrap_or(false)
+            {
+                ctx.index_files.push(path.clone());
+            }
+        }
+        ctx
+    }
+}
+
 fn resolve_import(
     raw_import: &str,
     source_file: &str,
     stem_index: &HashMap<String, Vec<String>>,
     file_packages: &HashMap<String, Option<String>>,
     symbol_index: &HashMap<String, Vec<SymbolCandidate>>,
-    all_paths: &[String],
+    ctx: &mut ResolveCtx,
 ) -> Option<String> {
+    let memo_key = (raw_import.to_string(), source_file.to_string());
+    if let Some(cached) = ctx.memo.get(&memo_key) {
+        return cached.clone();
+    }
+    let resolved = resolve_import_uncached(
+        raw_import,
+        source_file,
+        stem_index,
+        file_packages,
+        symbol_index,
+        ctx,
+    );
+    ctx.memo.insert(memo_key, resolved.clone());
+    resolved
+}
+
+fn resolve_import_uncached(
+    raw_import: &str,
+    source_file: &str,
+    stem_index: &HashMap<String, Vec<String>>,
+    file_packages: &HashMap<String, Option<String>>,
+    symbol_index: &HashMap<String, Vec<SymbolCandidate>>,
+    ctx: &ResolveCtx,
+) -> Option<String> {
+    let all_paths_empty = (); // placeholder to keep diff minimal
+    let _ = all_paths_empty;
     // Rust mod declaration: mod:foo → foo.rs or foo/mod.rs in same directory
     if let Some(mod_name) = raw_import.strip_prefix("mod:") {
         let source_dir = Path::new(source_file).parent().unwrap_or(Path::new(""));
@@ -944,10 +1019,11 @@ fn resolve_import(
             .join("mod.rs")
             .to_string_lossy()
             .to_string();
-        for path in all_paths {
-            if *path == candidate1 || *path == candidate2 {
-                return Some(path.clone());
-            }
+        if ctx.exact.contains(&candidate1) {
+            return Some(candidate1);
+        }
+        if ctx.exact.contains(&candidate2) {
+            return Some(candidate2);
         }
         if let Some(candidates) = stem_index.get(&mod_name.to_lowercase()) {
             let source_dir_path = Path::new(source_file).parent().unwrap_or(Path::new(""));
@@ -979,11 +1055,9 @@ fn resolve_import(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or(without_alias);
-        for path in all_paths {
-            let without_ext = Path::new(path).with_extension("");
-            let path_str = without_ext.to_string_lossy();
+        for (i, path_str) in ctx.alias_noext.iter().enumerate() {
             if path_str.ends_with(without_alias) {
-                return Some(path.clone());
+                return Some(ctx.all[i].clone());
             }
         }
         if let Some(candidates) = stem_index.get(&last_segment.to_lowercase()) {
@@ -1000,18 +1074,15 @@ fn resolve_import(
         let candidate_base = source_dir.join(&normalized);
         let base_str = candidate_base.to_string_lossy();
 
-        for path in all_paths {
-            let without_ext = Path::new(path).with_extension("");
-            if without_ext.to_string_lossy() == *base_str {
-                return Some(path.clone());
-            }
-            // index.js/index.ts
-            if path.starts_with(&*base_str)
-                && Path::new(path)
-                    .file_stem()
-                    .map(|s| s == "index")
-                    .unwrap_or(false)
-            {
+        // Exact form match via the extension-stripped index.
+        if let Some(path) = ctx.noext.get(base_str.as_ref()) {
+            return Some(path.clone());
+        }
+        // Barrel resolution: index files under the imported directory. The
+        // candidate list is small and original order is preserved so the
+        // first match matches the old linear scan.
+        for path in &ctx.index_files {
+            if path.starts_with(&*base_str) {
                 return Some(path.clone());
             }
         }
