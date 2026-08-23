@@ -637,6 +637,12 @@ fn refine_result_regions(
     anchors: &[(String, f64)],
 ) {
     let limit = results.len().min(SEMANTIC_TRIM_RESULTS);
+    if std::env::var_os("SEMBLE_RS_TIMING").is_some() {
+        let oversized: usize = results.iter().take(limit)
+            .filter(|r| r.chunk.end_line.saturating_sub(r.chunk.start_line) + 1 > MAX_REGION_LINES)
+            .count();
+        eprintln!("[semble_rs timing] refine_scan top5={limit} oversized={oversized}");
+    }
     let mut window_texts: Vec<String> = Vec::new();
     let mut window_ranges: Vec<(usize, usize, usize)> = Vec::new();
     // Spans are applied after the scan: the iterator borrows `results`
@@ -678,6 +684,8 @@ fn refine_result_regions(
     if window_texts.is_empty() {
         return;
     }
+    let trim_started = std::time::Instant::now();
+    let window_count = window_texts.len();
     let embeddings = match encoder.encode_batch(&window_texts) {
         Ok(embeddings) if embeddings.nrows() == window_texts.len() => embeddings,
         _ => return,

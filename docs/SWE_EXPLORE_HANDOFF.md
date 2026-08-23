@@ -624,3 +624,29 @@ segment sums. Diagnostic timing instrumentation is retained behind
 SEMBLE_RS_TIMING=1. Remaining known costs: encoder/model load ~55ms per
 process, encode_semantic ~740ms cold (model2vec-bound), line_budget and
 declaration-line features verified inert or positive on dev702.
+
+Update 2026-08-23 (follow-up agent, part 8): parallel indexing, MCP prewarm,
+and a rejected precompute.
+
+1. Parallel file processing (create.rs): std::thread::scope slices the file
+   list across workers; each worker owns its parser calls and builds graph
+   nodes via the new stateless `graph::build_file_node`; nodes merge
+   single-threaded in slice order for determinism. BM25 tokenization is
+   sliced the same way. django cold build 4.24s -> 1.73s (-59%); regression121
+   bit-identical, p50 101 -> 73ms; dev702 identical to the previous round.
+2. MCP prewarm: serve_stdio spawns a thread staging the encoder at startup;
+   the first tool call takes it from the slot instead of paying model load
+   (mirrors upstream `_load_and_prewarm`).
+3. Rejected with measurement: precomputing region-trim window embeddings into
+   the sidecar. Instrumentation showed the embedding-window fallback executes
+   for 0 of 10 real SWE issues - the lexical anchor path claims essentially
+   every oversized top-5 chunk on this corpus, so there is nothing to
+   precompute. The runtime fallback remains for anchor-less chunks.
+4. dev702 wall-time anatomy (why a full run takes ~20min): each instance is a
+   separate process (model load ~55-140ms) over its own snapshot; a
+   CACHE_VERSION bump invalidates all 702 caches so every instance pays a
+   full cold build (~0.7s small repos to ~3.5s django-size); and the harness
+   runs 4 processes concurrently while rayon inside each uses all cores -
+   oversubscription roughly doubles per-instance time. Avoid cache-version
+   bumps between measurement rounds; warm-cache rounds run several times
+   faster.
