@@ -731,3 +731,14 @@ rebuild remains the fallback whenever version/model/scope/sidecar consistency
 fails. Implementation notes: CachedIndex.embedding_count is the ELEMENT count
 (rows*dim), not row count - getting this wrong fails the sidecar byte-length
 check and silently downgrades to full rebuilds.
+
+Update 2026-08-23 (follow-up agent, part 13): openclaw-en gap analysis vs
+semble-python (62.7% vs 47.3%). Per-query diff shows three loss buckets:
+(1) line-overlap bonus lost where chunk boundaries differ between the two
+implementations; (2) usability keyword misses when must_contain terms fall
+outside the returned snippet's chunk; (3) recall losses where literal word
+matches in unrelated filenames outcompete the target via the accumulated
+path/intent heuristic weights tuned on SWE-bench dev (e.g. A03: a constant
+file loses to files named *gateway* on a gateway-close-code question).
+Action item for generalization: re-tune the path/intent weight family with
+openclaw-en and jcfx as held-out generalization gates, not just SWE dev702.
