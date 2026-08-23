@@ -18,6 +18,16 @@ use create::create_index_from_path;
 use std::collections::HashSet;
 use std::time::Instant;
 
+/// Stable cache-key tag for a content scope; the cache file name and the
+/// payload stamp must both change when the indexed file set changes.
+fn content_scope_tag(scope: crate::file_walker::ContentScope) -> &'static str {
+    match scope {
+        crate::file_walker::ContentScope::All => "all",
+        crate::file_walker::ContentScope::Code => "code",
+        crate::file_walker::ContentScope::Docs => "docs",
+    }
+}
+
 pub struct SembleIndex {
     encoder: StaticEncoder,
     bm25_index: Bm25Index,
@@ -37,7 +47,7 @@ impl SembleIndex {
         encoder: Option<StaticEncoder>,
         extensions: Option<&HashSet<String>>,
         ignore: Option<&HashSet<String>>,
-        include_text_files: bool,
+        content_scope: crate::file_walker::ContentScope,
     ) -> Result<Self> {
         let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
         let started = Instant::now();
@@ -60,13 +70,13 @@ impl SembleIndex {
             );
         }
 
-        let cache_path = cache::cache_path(&path, encoder.model_id(), include_text_files);
-        let stamp = cache::source_stamp(&path, extensions, ignore, include_text_files);
+        let cache_path = cache::cache_path(&path, encoder.model_id(), content_scope_tag(content_scope));
+        let stamp = cache::source_stamp(&path, extensions, ignore, content_scope);
         let cached = stamp.as_ref().and_then(|stamp| {
             let payload = cache::load(&cache_path)?;
             if payload.version != cache::CACHE_VERSION
                 || payload.model_id != encoder.model_id()
-                || payload.include_text_files != include_text_files
+                || payload.content_scope != content_scope_tag(content_scope)
                 || payload.files != *stamp
             {
                 return None;
@@ -105,7 +115,7 @@ impl SembleIndex {
                     &encoder,
                     extensions,
                     ignore,
-                    include_text_files,
+                    content_scope,
                     &path,
                 )?;
                 if let Some(files) = stamp {
@@ -125,7 +135,7 @@ impl SembleIndex {
                         let payload = cache::CachedIndex {
                             version: cache::CACHE_VERSION,
                             model_id: encoder.model_id().to_string(),
-                            include_text_files,
+                            content_scope: content_scope_tag(content_scope).to_string(),
                             files,
                             chunks: chunks.clone(),
                             embedding_count: count,
@@ -168,7 +178,7 @@ impl SembleIndex {
         encoder: Option<StaticEncoder>,
         extensions: Option<&HashSet<String>>,
         ignore: Option<&HashSet<String>>,
-        include_text_files: bool,
+        content_scope: crate::file_walker::ContentScope,
     ) -> Result<Self> {
         let tmp_dir = std::env::temp_dir().join(format!("semble-clone-{}", std::process::id()));
         std::fs::create_dir_all(&tmp_dir)?;
@@ -205,7 +215,7 @@ impl SembleIndex {
             &encoder,
             extensions,
             ignore,
-            include_text_files,
+            content_scope,
             &resolved,
         );
 

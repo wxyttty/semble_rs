@@ -193,6 +193,22 @@ fn extract_symbol_name(query: &str) -> &str {
 }
 
 fn chunk_defines_symbol(chunk: &Chunk, symbol_name: &str) -> bool {
+    chunk_defines_symbol_mode(chunk, symbol_name, true)
+}
+
+/// `syntax_tree` selects the declaration-set read: bare symbol lookups want
+/// every defining site (fast set membership, complete receiver methods);
+/// natural-language queries keep the keyword regex, whose top-level-only
+/// bias is the better prior for "which of these same-named definitions is
+/// the one the issue means" - measured on dev702 as +11/-6 top-1 otherwise.
+fn chunk_defines_symbol_mode(chunk: &Chunk, symbol_name: &str, syntax_tree: bool) -> bool {
+    if syntax_tree {
+        if let Some(language) = chunk.language.as_deref() {
+            if !crate::chunking::definition_node_kinds(language).is_empty() {
+                return chunk.symbols.iter().any(|s| s == symbol_name);
+            }
+        }
+    }
     let escaped = regex::escape(symbol_name);
     let ns_prefix = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\.|::))*";
     let tail = format!(r"\s+{ns_prefix}{escaped}(?:\s|[<({{\[;:]|$)");
@@ -218,8 +234,16 @@ fn stem_matches(stem: &str, name: &str) -> bool {
         || stem_norm.trim_end_matches('s') == name
 }
 
-fn definition_tier(chunk: &Chunk, names: &HashSet<String>, boost_unit: f64) -> Option<f64> {
-    if !names.iter().any(|name| chunk_defines_symbol(chunk, name)) {
+fn definition_tier(
+    chunk: &Chunk,
+    names: &HashSet<String>,
+    boost_unit: f64,
+    syntax_tree: bool,
+) -> Option<f64> {
+    if !names
+        .iter()
+        .any(|name| chunk_defines_symbol_mode(chunk, name, syntax_tree))
+    {
         return None;
     }
     let stem = Path::new(&chunk.file_path)
@@ -255,7 +279,7 @@ fn boost_symbol_definitions(
 
     let existing: Vec<usize> = scores.keys().cloned().collect();
     for idx in existing {
-        if let Some(tier) = definition_tier(&chunks[idx], &names, boost_unit) {
+        if let Some(tier) = definition_tier(&chunks[idx], &names, boost_unit, true) {
             *scores.entry(idx).or_default() += tier;
         }
     }
@@ -309,7 +333,7 @@ fn boost_embedded_symbols(
 
     let existing: Vec<usize> = scores.keys().cloned().collect();
     for idx in existing {
-        if let Some(tier) = definition_tier(&chunks[idx], &names, boost_unit) {
+        if let Some(tier) = definition_tier(&chunks[idx], &names, boost_unit, false) {
             *scores.entry(idx).or_default() += tier;
         }
     }
@@ -334,7 +358,7 @@ fn boost_embedded_symbols(
         if !matched {
             continue;
         }
-        if let Some(tier) = definition_tier(chunk, &names, boost_unit) {
+        if let Some(tier) = definition_tier(chunk, &names, boost_unit, false) {
             scores.insert(idx, tier);
         }
     }

@@ -8,6 +8,13 @@ pub struct Chunk {
     pub start_line: usize,
     pub end_line: usize,
     pub language: Option<String>,
+    /// Names the chunk declares, read off the syntax tree in source order.
+    /// Empty for languages without a grammar or for line-fallback chunks.
+    #[serde(default)]
+    pub symbols: Vec<String>,
+    /// 1-indexed declaration line for each name in `symbols`, parallel to it.
+    #[serde(default)]
+    pub symbol_lines: Vec<usize>,
 }
 
 impl Chunk {
@@ -24,6 +31,8 @@ impl Chunk {
             start_line,
             end_line,
             language,
+            symbols: Vec::new(),
+            symbol_lines: Vec::new(),
         }
     }
 

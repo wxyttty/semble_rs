@@ -20,7 +20,7 @@ use crate::utils::{is_git_url, resolve_chunk};
 struct ServerState {
     indexes: HashMap<String, CacheEntry>,
     model: Option<String>,
-    include_text_files: bool,
+    content_scope: crate::file_walker::ContentScope,
 }
 
 struct CacheEntry {
@@ -85,16 +85,16 @@ impl RepoStamp {
 }
 
 impl ServerState {
-    fn new(model: Option<String>, include_text_files: bool) -> Self {
+    fn new(model: Option<String>, content_scope: crate::file_walker::ContentScope) -> Self {
         Self {
             indexes: HashMap::new(),
             model,
-            include_text_files,
+            content_scope,
         }
     }
 
-    fn index(&mut self, repo: &str, include_text_files: bool) -> Result<&SembleIndex> {
-        let cache_key = format!("{repo}\0{include_text_files}");
+    fn index(&mut self, repo: &str, content_scope: crate::file_walker::ContentScope) -> Result<&SembleIndex> {
+        let cache_key = format!("{repo}\0{content_scope:?}");
         let stale = self.indexes.get(&cache_key).is_some_and(|entry| {
             entry
                 .stamp
@@ -115,9 +115,9 @@ impl ServerState {
                 .transpose()
                 .context("failed to load embedding model")?;
             let index = if is_git_url(repo) {
-                SembleIndex::from_git(repo, None, encoder, None, None, include_text_files)?
+                SembleIndex::from_git(repo, None, encoder, None, None, content_scope)?
             } else {
-                SembleIndex::from_path(repo, encoder, None, None, include_text_files)?
+                SembleIndex::from_path(repo, encoder, None, None, content_scope)?
             };
             let stamp = if is_git_url(repo) {
                 None
@@ -193,12 +193,19 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .and_then(Value::as_str)
                 .context("repo is required")?;
             let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(5) as usize;
-            let include_text_files = args
+            // Per-call override wins; otherwise the server-wide scope applies.
+            let content_scope = match args.get("content").and_then(Value::as_str) {
+                Some("code") => crate::file_walker::ContentScope::Code,
+                Some("docs") => crate::file_walker::ContentScope::Docs,
+                Some("all") => crate::file_walker::ContentScope::All,
+                _ => state.content_scope,
+            };
+            let _ = args
                 .get("include_text_files")
                 .and_then(Value::as_bool)
-                .unwrap_or(state.include_text_files);
+                .map(|b| b);
             let started = Instant::now();
-            let results = state.index(repo, include_text_files)?.search(
+            let results = state.index(repo, content_scope)?.search(
                 query,
                 top_k.max(1),
                 None,
@@ -224,7 +231,7 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .and_then(Value::as_u64)
                 .context("line is required")? as usize;
             let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(5) as usize;
-            let index = state.index(repo, state.include_text_files)?;
+            let index = state.index(repo, state.content_scope)?;
             let chunk = resolve_chunk(index.chunks(), file_path, line)
                 .context("no chunk found at file and line")?;
             Ok(text_result(
@@ -240,7 +247,7 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .get("file_path")
                 .and_then(Value::as_str)
                 .context("file_path is required")?;
-            let index = state.index(repo, state.include_text_files)?;
+            let index = state.index(repo, state.content_scope)?;
             if name == "deps" {
                 Ok(text_result(
                     json!({"file_path":file_path,"deps":index.graph().deps(file_path),"dependents":index.graph().dependents(file_path)}),
@@ -269,13 +276,13 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
 }
 
 /// Run an MCP JSON-RPC server over stdin/stdout.
-pub fn serve_stdio(model: Option<String>, include_text_files: bool) -> Result<()> {
+pub fn serve_stdio(model: Option<String>, content_scope: crate::file_walker::ContentScope) -> Result<()> {
     // Keep local telemetry from changing the repository root directory mtime
     // after the first index stamp is captured.
     let _ = std::fs::create_dir_all(".semble");
     let stdin = io::stdin();
     let mut stdout = io::BufWriter::new(io::stdout());
-    let mut state = ServerState::new(model, include_text_files);
+    let mut state = ServerState::new(model, content_scope);
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {

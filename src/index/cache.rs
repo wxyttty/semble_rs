@@ -8,11 +8,13 @@ use std::time::UNIX_EPOCH;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::file_walker::{filter_extensions, walk_files};
+use crate::file_walker::{filter_extensions_scoped, walk_files};
 use crate::graph::DependencyGraph;
 use crate::types::Chunk;
 
-pub(crate) const CACHE_VERSION: u32 = 2;
+// v3: Chunk carries symbols/symbol_lines from the syntax tree; bump forces
+// a rebuild so the defines-discrimination fast path sees populated sets.
+pub(crate) const CACHE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -25,7 +27,7 @@ pub(crate) struct FileStamp {
 pub(crate) struct CachedIndex {
     pub version: u32,
     pub model_id: String,
-    pub include_text_files: bool,
+    pub content_scope: String,
     pub files: Vec<FileStamp>,
     pub chunks: Vec<Chunk>,
     /// Row count times `embedding_dim`; raw values live in the sidecar file.
@@ -48,9 +50,9 @@ pub(crate) fn source_stamp(
     root: &Path,
     extensions: Option<&HashSet<String>>,
     ignore: Option<&HashSet<String>>,
-    include_text_files: bool,
+    content_scope: crate::file_walker::ContentScope,
 ) -> Option<Vec<FileStamp>> {
-    let exts = filter_extensions(extensions, include_text_files);
+    let exts = filter_extensions_scoped(extensions, content_scope);
     let mut files = walk_files(root, &exts, ignore)
         .into_iter()
         .filter_map(|path| {
@@ -80,11 +82,11 @@ fn cache_dir() -> PathBuf {
         .join("semble_rs")
 }
 
-pub(crate) fn cache_path(root: &Path, model_id: &str, include_text_files: bool) -> PathBuf {
+pub(crate) fn cache_path(root: &Path, model_id: &str, content_scope: &str) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     root.to_string_lossy().hash(&mut hasher);
     model_id.hash(&mut hasher);
-    include_text_files.hash(&mut hasher);
+    content_scope.hash(&mut hasher);
     cache_dir().join(format!("index-{:016x}.json", hasher.finish()))
 }
 
@@ -156,11 +158,11 @@ mod tests {
         ));
         fs::create_dir_all(&path).expect("create temp root");
         fs::write(path.join("main.rs"), "fn main() {}\n").expect("write source");
-        let stamp = source_stamp(&path, None, None, false).expect("capture stamp");
+        let stamp = source_stamp(&path, None, None, crate::file_walker::ContentScope::Code).expect("capture stamp");
         let payload = CachedIndex {
             version: CACHE_VERSION,
             model_id: "test".into(),
-            include_text_files: false,
+            content_scope: "code".into(),
             files: stamp.clone(),
             chunks: Vec::new(),
             embedding_count: 0,
@@ -177,14 +179,14 @@ mod tests {
             "fn main() { println!(\"changed\"); }\n",
         )
         .expect("modify source");
-        let changed = source_stamp(&path, None, None, false).expect("capture changed stamp");
+        let changed = source_stamp(&path, None, None, crate::file_walker::ContentScope::Code).expect("capture changed stamp");
         assert_ne!(changed, stamp, "modified source must invalidate the cache");
 
         fs::write(path.join("extra.rs"), "fn extra() {}\n").expect("add source");
-        let added = source_stamp(&path, None, None, false).expect("capture added stamp");
+        let added = source_stamp(&path, None, None, crate::file_walker::ContentScope::Code).expect("capture added stamp");
         assert_ne!(added, changed, "added source must invalidate the cache");
         fs::remove_file(path.join("extra.rs")).expect("remove source");
-        let removed = source_stamp(&path, None, None, false).expect("capture removed stamp");
+        let removed = source_stamp(&path, None, None, crate::file_walker::ContentScope::Code).expect("capture removed stamp");
         assert_eq!(
             removed, changed,
             "removing the added source restores the stamp"

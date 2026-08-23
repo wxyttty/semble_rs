@@ -69,6 +69,36 @@ static TEST_INTENT_RE: Lazy<Regex> = Lazy::new(|| {
 
 const REEXPORT_FILENAMES: &[&str] = &["__init__.py", "package-info.java"];
 
+// Prose and config files compete for result slots against code without usually being the
+// answer a code query wants; demote them so five results stay code-biased while still
+// letting a clearly-relevant README win when its evidence is strong. Ported from upstream
+// semble (NON_CODE_PENALTY): searching an everything-index is worse than a code-only one
+// not because extra files confuse retrieval but because they take slots.
+const NON_CODE_PENALTY: f64 = 0.2;
+// Agent contracts are Markdown written for coding agents and are indexed on
+// purpose; extensionless build definitions are code by convention. Both are
+// exempt from the slot penalty.
+const AGENT_CONTRACT_FILENAMES: &[&str] = &["agents.md", "claude.md"];
+const CODE_CONVENTION_FILENAMES: &[&str] =
+    &["makefile", "gnumakefile", "dockerfile", "containerfile"];
+
+fn is_code_path(file_path: &str) -> bool {
+    let name = file_path.replace('\\', "/");
+    let name = name.rsplit('/').next().unwrap_or(&name);
+    let lower = name.to_ascii_lowercase();
+    if AGENT_CONTRACT_FILENAMES.contains(&lower.as_str()) {
+        return true;
+    }
+    if let Some(category) = crate::file_walker::category_for_path(file_path) {
+        return category == crate::file_walker::FileCategory::Code;
+    }
+    matches!(
+        lower.as_str(),
+        "makefile" | "gnumakefile" | "dockerfile" | "containerfile"
+    )
+}
+
+
 pub fn rerank_topk(
     scores: &HashMap<usize, f64>,
     chunks: &[Chunk],
@@ -195,6 +225,9 @@ fn file_path_penalty(file_path: &str, test_penalty: f64, example_penalty: f64) -
     if TYPE_DEFS_RE.is_match(&normalised) {
         penalty *= MILD_PENALTY;
     }
+    if !is_code_path(&normalised) {
+        penalty *= NON_CODE_PENALTY;
+    }
 
     penalty
 }
@@ -276,5 +309,19 @@ mod tests {
             example_penalty_for_query("lookup implementation"),
             STRONG_PENALTY
         );
+    }
+
+    #[test]
+    fn non_code_files_are_demoted_but_contracts_exempt() {
+        assert!(!is_code_path("docs/README.md"));
+        assert!(is_code_path("src/lib.rs"));
+        assert!(is_code_path("AGENTS.md"));
+        assert!(is_code_path("deploy/Dockerfile"));
+        assert!(!is_code_path("config/settings.yaml"));
+        let chunks = vec![chunk("README.md", 1), chunk("src/real.py", 1)];
+        let scores = HashMap::from([(0, 0.9), (1, 0.85)]);
+        let results = rerank_topk(&scores, &chunks, 2, true, "how is auth handled in the source");
+        // The README's raw score edge loses to the non-code slot penalty.
+        assert_eq!(results[0].0, 1);
     }
 }

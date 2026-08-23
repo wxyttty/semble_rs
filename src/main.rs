@@ -42,6 +42,9 @@ enum Commands {
         /// Also index non-code text files (.md, .yaml, .json, etc.)
         #[arg(long)]
         include_text_files: bool,
+        /// Index content scope: all, code, or docs (overrides --include-text-files)
+        #[arg(long = "content", value_parser = ["all", "code", "docs"])]
+        content: Option<String>,
         /// Output as JSON (for agent/tool integration)
         #[arg(long)]
         json: bool,
@@ -77,6 +80,9 @@ enum Commands {
         /// Also index non-code text files
         #[arg(long)]
         include_text_files: bool,
+        /// Index content scope: all, code, or docs
+        #[arg(long = "content", value_parser = ["all", "code", "docs"])]
+        content: Option<String>,
         /// Output as JSON (for agent/tool integration)
         #[arg(long)]
         json: bool,
@@ -152,6 +158,9 @@ enum Commands {
         /// Also index non-code text files (.md, .yaml, .json, etc.)
         #[arg(long)]
         include_text_files: bool,
+        /// Index content scope: all, code, or docs (overrides --include-text-files)
+        #[arg(long = "content", value_parser = ["all", "code", "docs"])]
+        content: Option<String>,
         /// Output as JSON
         #[arg(long)]
         json: bool,
@@ -185,6 +194,9 @@ enum Commands {
         /// Also index non-code text files
         #[arg(long)]
         include_text_files: bool,
+        /// Index content scope: all, code, or docs
+        #[arg(long = "content", value_parser = ["all", "code", "docs"])]
+        content: Option<String>,
     },
     /// Encode text to a Model2Vec embedding vector (JSON output)
     Encode {
@@ -214,6 +226,9 @@ enum Commands {
         /// Also index non-code text files (.md, .yaml, .json, etc.)
         #[arg(long)]
         include_text_files: bool,
+        /// Index content scope: all, code, or docs (overrides --include-text-files)
+        #[arg(long = "content", value_parser = ["all", "code", "docs"])]
+        content: Option<String>,
         /// Embedding model (HF repo id or local path).
         #[arg(long)]
         model: Option<String>,
@@ -232,8 +247,9 @@ fn main() {
             symbols,
             lang,
             include_text_files,
+            content,
         } => {
-            let index = build_index(&path, include_text_files, None);
+            let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), None);
             let opts = TreeOptions {
                 dirs_only,
                 max_depth,
@@ -326,9 +342,12 @@ fn main() {
         }
         Commands::Mcp {
             include_text_files,
+            content,
             model,
         } => {
-            if let Err(error) = semble::mcp::serve_stdio(model, include_text_files) {
+            if let Err(error) =
+                semble::mcp::serve_stdio(model, resolve_scope(&content, include_text_files))
+            {
                 eprintln!("MCP server error: {error:#}");
                 process::exit(1);
             }
@@ -485,10 +504,11 @@ fn main() {
             path,
             top_k,
             include_text_files,
+            content,
             json,
             model,
         } => {
-            let index = build_index(&path, include_text_files, model.as_deref());
+            let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), model.as_deref());
             let results = index.search(task.as_str(), top_k, None, None, None);
             let report = build_plan(&task, &path, top_k, &results);
 
@@ -506,6 +526,7 @@ fn main() {
             path,
             top_k,
             include_text_files,
+            content,
             json,
             compact,
             strip,
@@ -513,7 +534,7 @@ fn main() {
             group,
             model,
         } => {
-            let index = build_index(&path, include_text_files, model.as_deref());
+            let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), model.as_deref());
 
             let started = Instant::now();
             let results = index.search(query.as_str(), top_k, None, None, None);
@@ -550,10 +571,11 @@ fn main() {
             path,
             top_k,
             include_text_files,
+            content,
             json,
             model,
         } => {
-            let index = build_index(&path, include_text_files, model.as_deref());
+            let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), model.as_deref());
 
             let chunk = match resolve_chunk(index.chunks(), &file_path, line) {
                 Some(c) => c.clone(),
@@ -796,7 +818,21 @@ fn print_json(results: &[SearchResult]) {
     );
 }
 
+fn resolve_scope(content: &Option<String>, include_text_files: bool) -> semble::file_walker::ContentScope {
+    // Explicit --content wins; the legacy boolean keeps its old meaning.
+    match content.as_deref() {
+        Some("code") => semble::file_walker::ContentScope::Code,
+        Some("docs") => semble::file_walker::ContentScope::Docs,
+        _ if include_text_files => semble::file_walker::ContentScope::All,
+        _ => semble::file_walker::ContentScope::Code,
+    }
+}
+
 fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> SembleIndex {
+    build_index_scoped(path, resolve_scope(&None, include_text_files), model)
+}
+
+fn build_index_scoped(path: &str, scope: semble::file_walker::ContentScope, model: Option<&str>) -> SembleIndex {
     let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
     let started = std::time::Instant::now();
     let encoder = model.map(|m| {
@@ -812,9 +848,9 @@ fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> Sem
         );
     }
     let result = if is_git_url(path) {
-        SembleIndex::from_git(path, None, encoder, None, None, include_text_files)
+        SembleIndex::from_git(path, None, encoder, None, None, scope)
     } else {
-        SembleIndex::from_path(path, encoder, None, None, include_text_files)
+        SembleIndex::from_path(path, encoder, None, None, scope)
     };
 
     match result {

@@ -572,3 +572,27 @@ referenced from its README. Item 4 is done as `benchmarks/regression121/`
    intervals or at least raw hit counts because a 31-instance pilot changes by
    0.0323 for every single case.
 
+Update 2026-08-23 (follow-up agent, part 6): upstream-parity round, three
+product-capability changes with zero bench movement (all dev702 metrics
+bit-identical to the demo-penalty baseline; regression121 bit-identical):
+
+1. Chunk syntax-tree metadata: `symbols`/`symbol_lines` read off the same
+   tree-sitter parse as chunk boundaries (cache schema v3). Defines-
+   discrimination is split by query type after a measured mixed result:
+   bare symbol lookups use the declaration set (complete receiver methods,
+   O(1)); natural-language queries keep the keyword regex. The unified
+   version cost 5 net core-Top-1 instances on dev702 - same-named methods
+   and re-export files won definition boosts over the types issues meant -
+   so the regex's top-level bias is kept as the NL prior. The declaration
+   line for span refinement (upstream `declaration_line`) remains untested.
+2. Non-code slot penalty (upstream NON_CODE_PENALTY 0.2) ported onto the
+   authoritative file_types category; inert under the default code-only
+   index, correct once text files are included.
+3. `--content all|code|docs` index-scope parameter (CLI + MCP per-call),
+   replacing the boolean include-text-files at the cache-key level
+   (cache scope tag "all"/"code"/"docs").
+
+Method note for future rounds: bumping CACHE_VERSION alone does not
+invalidate a stale cache when only extraction logic changes between local
+runs of the same version - clear ~/Library/Caches/semble_rs/ when judging
+extraction changes, or ranks silently come from the old payload.

@@ -134,12 +134,14 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
     }
 }
 
-fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<Vec<ChunkBoundary>> {
+fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<(Vec<ChunkBoundary>, Vec<(String, usize)>)> {
     let ts_lang = get_language(language)?;
     let mut parser = Parser::new();
     parser.set_language(&ts_lang).ok()?;
     let tree = parser.parse(source, None)?;
     let root = tree.root_node();
+    // Declarations come from the same single parse as the boundaries.
+    let definitions = collect_definitions(&root, language, source.as_bytes());
 
     let mut def_starts: Vec<usize> = Vec::new();
     let mut cursor = root.walk();
@@ -178,9 +180,9 @@ fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<Vec<ChunkBound
         return None;
     }
 
-    Some(merge_adjacent_chunks(
-        &boundaries,
-        DESIRED_CHUNK_LENGTH_CHARS,
+    Some((
+        merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS),
+        definitions,
     ))
 }
 
@@ -244,14 +246,108 @@ fn chunk_lines(text: &str, desired_length: usize) -> Vec<ChunkBoundary> {
     merge_adjacent_chunks(&lines_as_groups, desired_length)
 }
 
+/// Node kinds that introduce a searchable name, per language. Ported from
+/// upstream semble's `_DEFINITION_NODES`: parameters, fields and enum members
+/// are deliberately absent because nobody searches for a file by them.
+pub fn definition_node_kinds(language: &str) -> &'static [&'static str] {
+    match language {
+        "python" => &["class_definition", "function_definition"],
+        "rust" => &[
+            "struct_item",
+            "enum_item",
+            "trait_item",
+            "function_item",
+            "mod_item",
+            "type_item",
+            "const_item",
+            "static_item",
+            "macro_definition",
+        ],
+        // No method_declaration: receiver methods (`func (r T) Name`) share
+        // their name with unrelated type members far more often than top-level
+        // declarations do, and upstream semble reads no Go symbols at all.
+        "go" => &["function_declaration", "type_declaration"],
+        "java" | "kotlin" | "swift" => &[
+            "class_declaration",
+            "interface_declaration",
+            "method_declaration",
+            "function_declaration",
+            "object_declaration",
+            "enum_declaration",
+        ],
+        "javascript" | "typescript" | "tsx" => &[
+            "class_declaration",
+            "function_declaration",
+            "generator_function_declaration",
+            "method_definition",
+            "interface_declaration",
+            "type_alias_declaration",
+            "enum_declaration",
+        ],
+        "c" | "cpp" => &["function_definition", "struct_specifier", "enum_specifier", "type_definition"],
+        "ruby" => &["class", "module", "singleton_method", "method"],
+        "php" => &[
+            "class_declaration",
+            "interface_declaration",
+            "trait_declaration",
+            "function_definition",
+        ],
+        _ => &[],
+    }
+}
+
+/// Collect `(name, 1-indexed line)` for every declaration in the tree.
+/// Recurses through nested definitions (e.g. methods inside an impl block);
+/// nodes without a `name` field child are skipped.
+fn collect_definitions(root: &Node, language: &str, source: &[u8]) -> Vec<(String, usize)> {
+    let wanted = definition_node_kinds(language);
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut found: Vec<(String, usize)> = Vec::new();
+    let mut cursor = root.walk();
+    'walk: loop {
+        let node = cursor.node();
+        if wanted.contains(&node.kind()) {
+            if let Some(name_node) = node.child_by_field_name("name") {
+                let text = &source[name_node.start_byte()..name_node.end_byte()];
+                if let Ok(name) = std::str::from_utf8(text) {
+                    if !name.is_empty() {
+                        found.push((name.to_string(), node.start_position().row + 1));
+                    }
+                }
+            }
+        }
+        // Descend into the first child, or backtrack to the next sibling of an
+        // ancestor; stop when the walk returns past the root.
+        if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    found
+}
+
 pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Vec<Chunk> {
     if source.trim().is_empty() {
         return Vec::new();
     }
 
-    let boundaries = language
-        .and_then(|lang| chunk_with_tree_sitter(source, lang))
-        .unwrap_or_else(|| chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS));
+    let (boundaries, declared) = match language.and_then(|lang| chunk_with_tree_sitter(source, lang)) {
+        Some((bounds, defs)) => (bounds, defs),
+        // The line fallback has no tree to read declaration names off.
+        None => (
+            chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS),
+            Vec::new(),
+        ),
+    };
 
     let mut chunks = Vec::new();
     for boundary in &boundaries {
@@ -272,6 +368,16 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
             end_line,
             language.map(String::from),
         ));
+
+        if !declared.is_empty() {
+            let last = chunks.last_mut().expect("chunk was just pushed");
+            for (name, line) in &declared {
+                if (start_line..=end_line).contains(line) {
+                    last.symbols.push(name.clone());
+                    last.symbol_lines.push(*line);
+                }
+            }
+        }
     }
 
     chunks
@@ -280,6 +386,24 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_chunk_symbols_extracted_and_assigned_by_line() {
+        let source = "mod inner {\n    pub fn helper() {}\n}\n\nstruct Outer;\n";
+        let chunks = chunk_source(source, "lib.rs", Some("rust"));
+        let all: Vec<(String, usize)> = chunks
+            .iter()
+            .flat_map(|c| c.symbols.iter().cloned().zip(c.symbol_lines.iter().cloned()))
+            .collect();
+        assert!(all.contains(&("helper".to_string(), 2usize)), "got {all:?}");
+        assert!(all.contains(&("Outer".to_string(), 5usize)), "got {all:?}");
+        // Every symbol sits inside its own chunk's line range.
+        for c in &chunks {
+            for &line in &c.symbol_lines {
+                assert!((c.start_line..=c.end_line).contains(&line));
+            }
+        }
+    }
 
     #[test]
     fn test_rust_tree_sitter_chunking_small() {

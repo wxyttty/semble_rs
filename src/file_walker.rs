@@ -10,6 +10,28 @@ pub enum FileCategory {
     Document,
 }
 
+/// Which content categories an index should cover. `All` is the superset
+/// agents use for broad exploration; `Code` is the focused default;
+/// `Docs` answers "where is this documented" without code noise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ContentScope {
+    #[default]
+    All,
+    Code,
+    Docs,
+}
+
+impl ContentScope {
+    pub fn from_flag(content: Option<&str>, include_text_files: bool) -> Self {
+        match content.map(str::to_ascii_lowercase).as_deref() {
+            Some("code") => Self::Code,
+            Some("docs") => Self::Docs,
+            _ if include_text_files => Self::All,
+            _ => Self::Code,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FileType {
     pub language: &'static str,
@@ -324,6 +346,20 @@ pub fn language_for_path(path: &Path) -> Option<&'static str> {
         .map(|(_, ft)| ft.language)
 }
 
+/// Authoritative code/non-code verdict for a path, from the same `file_types`
+/// table the walker indexes with. Keeping this in one place prevents the
+/// penalty drift: a hand-copied extension list misclassifies whatever the
+/// walker legitimately indexes as code.
+pub fn category_for_path(file_path: &str) -> Option<FileCategory> {
+    let path = Path::new(file_path);
+    let ext = path.extension()?.to_str()?;
+    let dot_ext = format!(".{}", ext.to_lowercase());
+    file_types()
+        .iter()
+        .find(|(e, _)| *e == dot_ext)
+        .map(|(_, ft)| ft.category)
+}
+
 pub fn default_ignored_dirs() -> HashSet<String> {
     [
         ".git",
@@ -353,13 +389,33 @@ pub fn filter_extensions(
     extensions: Option<&HashSet<String>>,
     include_text_files: bool,
 ) -> HashSet<String> {
+    let scope = if include_text_files {
+        ContentScope::All
+    } else {
+        ContentScope::Code
+    };
+    filter_extensions_scoped(extensions, scope)
+}
+
+pub fn filter_extensions_scoped(
+    extensions: Option<&HashSet<String>>,
+    scope: ContentScope,
+) -> HashSet<String> {
     if let Some(ext) = extensions {
         return ext.clone();
     }
     let mut categories = HashSet::new();
-    categories.insert(FileCategory::Code);
-    if include_text_files {
-        categories.insert(FileCategory::Document);
+    match scope {
+        ContentScope::All => {
+            categories.insert(FileCategory::Code);
+            categories.insert(FileCategory::Document);
+        }
+        ContentScope::Code => {
+            categories.insert(FileCategory::Code);
+        }
+        ContentScope::Docs => {
+            categories.insert(FileCategory::Document);
+        }
     }
     file_types()
         .iter()
