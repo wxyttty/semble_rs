@@ -875,6 +875,65 @@ pub fn version_variant_path_score(query: &str, file_path: &str, versioned: bool)
     score
 }
 
+// Issue-mentioned source paths are sequence-level evidence: an issue naming
+// `db/models/query.py` points at one file, unlike word-level path scoring
+// where "query" or "models" spread evidence over many candidates. Bare
+// basenames only count when followed by a line number (a stack-frame
+// signature) so ordinary prose mentioning "query.py" without location stays
+// out.
+static ISSUE_FILE_PATH_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"[\w\-]+(?:/[\w\-.]+)+\.(?:py|rs|js|jsx|ts|tsx|mjs|cjs|java|go|rb|php|kt|kts|swift|c|cc|cpp|h|hpp|cs|scala|lua|ex|exs|erl|clj|cljs|dart|jl|vue|svelte)\b",
+    )
+    .unwrap()
+});
+static ISSUE_STACK_BASENAME_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"\b[\w\-]+\.(?:py|rs|js|jsx|ts|tsx|mjs|cjs|java|go|rb|php|kt|kts|swift|c|cc|cpp|h|hpp|cs|scala|lua|ex|exs|erl|clj|cljs|dart|jl|vue|svelte):\d{1,5}\b",
+    )
+    .unwrap()
+});
+
+/// Exact-path evidence from issue text: files whose path ends with (or
+/// contains) a mentioned relative path score highest; stack-frame basenames
+/// (`query.py:512`) score lower. Returns zero map when the issue names no
+/// recognizable source path, so short queries keep current behaviour.
+pub fn issue_file_path_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, f64> {
+    let mentioned: HashSet<String> = ISSUE_FILE_PATH_RE
+        .find_iter(query)
+        .map(|m| m.as_str().to_lowercase())
+        .collect();
+    let stack_basenames: HashSet<String> = ISSUE_STACK_BASENAME_RE
+        .find_iter(query)
+        .map(|m| m.as_str().to_lowercase())
+        .collect();
+    if mentioned.is_empty() && stack_basenames.is_empty() {
+        return HashMap::new();
+    }
+    let mut scores: HashMap<String, f64> = HashMap::new();
+    for chunk in chunks {
+        let file_path = chunk.file_path.to_lowercase();
+        let mut score = 0.0f64;
+        for path in &mentioned {
+            if file_path.ends_with(path.as_str()) {
+                score = score.max(1.0);
+            } else if file_path.contains(path.as_str()) {
+                score = score.max(0.8);
+            }
+        }
+        for frame in &stack_basenames {
+            let basename = frame.split(':').next().unwrap_or(frame);
+            if file_path.split('/').next_back() == Some(basename) {
+                score = score.max(0.7);
+            }
+        }
+        if score > 0.0 {
+            scores.insert(chunk.file_path.clone(), score);
+        }
+    }
+    scores
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1306,5 +1365,28 @@ mod tests {
             ),
             0.0
         );
+    }
+
+    #[test]
+    fn test_issue_file_path_scores_suffix_beats_contains() {
+        let chunks = vec![
+            Chunk::new("a".into(), "django/db/models/query.py".into(), 1, 1, None),
+            Chunk::new("b".into(), "django/db/models/sql/query.py".into(), 1, 1, None),
+            Chunk::new("c".into(), "tests/test_query.py".into(), 1, 1, None),
+        ];
+        let scores = issue_file_path_scores("error in django/db/models/query.py:512", &chunks);
+        assert_eq!(scores["django/db/models/query.py"], 1.0);
+        // same-basename stack frame (`query.py:512`) also fires on sibling
+        // files ending in query.py; no suffix/contains hit here.
+        assert_eq!(scores["django/db/models/sql/query.py"], 0.7);
+        assert!(!scores.contains_key("tests/test_query.py"));
+    }
+
+    #[test]
+    fn test_issue_file_path_scores_empty_without_paths() {
+        let chunks = vec![Chunk::new("a".into(), "src/lib.rs".into(), 1, 1, None)];
+        assert!(issue_file_path_scores("plain prose about nothing", &chunks).is_empty());
+        // bare basename without :line must not fire
+        assert!(issue_file_path_scores("see query.py for details", &chunks).is_empty());
     }
 }

@@ -283,6 +283,48 @@ some mislocated peaks pass the share gate; a stronger local relevance model
 or trajectory-style verification remains open, as does top-5 file
 diversification.
 
+Update 2026-08-23 (follow-up agent, part 2): issue-mentioned source paths
+became a direct ranking signal (`issue_file_path_scores` in
+src/ranking/paths.rs, wired at ISSUE_PATH_WEIGHT = 1.2). Relative paths in
+the issue (`django/db/models/query.py`) score files by exact suffix match
+(1.0), middle-of-path containment (0.8); bare basenames only fire when
+followed by a line number (`query.py:512`, stack-frame signature, 0.7) so
+prose mentions stay out. Rationale: word-level path scoring lets common
+words spread evidence over many candidates, while an explicit path mention
+is sequence-level near-direct evidence. Top-10 seat-efficiency was verified
+first: results are already one chunk per file, so no dedup headroom exists.
+
+dev702 vs the anchor-E baseline - every tracked metric improved, none
+regressed:
+
+| metric | anchorE | issue-path | delta |
+| --- | ---: | ---: | ---: |
+| strict core Top-1 | 0.5000 | 0.5271 | +0.0271 |
+| strict core Hit@5 | 0.7521 | 0.7692 | +0.0171 |
+| core MRR | 0.6031 | 0.6249 | +0.0218 |
+| main-file Top-1 / Hit@5 | 0.3533 / 0.5755 | 0.3746 / 0.5954 | +0.0214 / +0.0199 |
+| region Hit@5 | 0.6980 | 0.7151 | +0.0171 |
+| HitFile / HitRegion | 0.2998 / 0.2464 | 0.3099 / 0.2548 | +0.0101 / +0.0084 |
+| Precision / Recall-line | 0.2318 / 0.1008 | 0.2376 / 0.1041 | +0.0058 / +0.0033 |
+| nDCG@100/300/500 | 0.2354 / 0.5203 / 0.5491 | 0.2571 / 0.5423 / 0.5714 | +0.0217 / +0.0220 / +0.0223 |
+| first_useful_hit | 0.5945 | 0.6145 | +0.0200 |
+
+regression121 bit-identical (no short query contains path-shaped text).
+The first strict-core Top-1 movement since the SWE-Explore investigation
+began (+9 instances).
+
+Rejected in the same round: pseudo-relevance feedback over BM25
+(tf*idf-selected expansion terms from top first-pass chunks, added as a
+normalized extra channel gated on the focused view). Measured on dev702:
+negative at weight 0.5 AND 0.15 across every metric (e.g. core Top-1
+-1.4pt / -0.3pt vs stack-path-only), consistently pulling ranks toward
+seed-chunk neighborhoods; removed after ablation isolated it as the harmful
+component. Do not reapply without a different expansion-term filter (the
+tf*idf heuristic promotes seed-doc vocabulary that drifts the lexical side;
+a semantic-similarity filter on candidate terms is the untested variant).
+Also rejected with evidence: top-10 seat deduplication (results are already
+one chunk per file).
+
 ## Exact pilot snapshots
 
 The 31 instance IDs, repositories, and base commits are recorded below so the

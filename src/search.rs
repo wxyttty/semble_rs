@@ -9,8 +9,9 @@ use crate::ranking::boosting::is_symbol_query;
 use crate::ranking::{
     action_filename_path_scores, aggregate_file_scores, api_intent_path_score, apply_query_boost,
     default_transform_path_score, file_path_scores, file_version_scores, filename_path_scores,
-    focused_intent_path_score, identifier_path_score, language_path_score,
-    module_overview_path_score, rerank_topk, resolve_alpha, version_variant_path_score,
+    focused_intent_path_score, identifier_path_score, issue_file_path_scores,
+    language_path_score, module_overview_path_score, rerank_topk, resolve_alpha,
+    version_variant_path_score,
 };
 use crate::tokens::{
     contains_cjk, extract_anchor_terms, extract_focused_query, is_architecture_query,
@@ -40,6 +41,10 @@ const FOCUSED_VIEW_WEIGHT: f64 = 0.9;
 // normalization otherwise forces the focused view's best match to the cap
 // even when its absolute similarity is poor.
 const FOCUSED_NOVEL_BASE: f64 = 0.3;
+
+// Exact path mentions in an issue are near-direct evidence; stronger than
+// the fuzzy word-level FILENAME_PATH_WEIGHT family.
+const ISSUE_PATH_WEIGHT: f64 = 1.2;
 
 fn path_score_weight(query: &str) -> f64 {
     let lower = query.to_ascii_lowercase();
@@ -741,6 +746,7 @@ pub fn search_hybrid(
         .collect::<Vec<_>>();
     let filename_scores = filename_path_scores(query, &candidate_paths);
     let action_filename_scores = action_filename_path_scores(query, &candidate_paths);
+    let issue_path_scores_map = issue_file_path_scores(query, chunks);
     let combined: HashMap<usize, f64> = aggregated
         .into_iter()
         .map(|(idx, score)| {
@@ -777,6 +783,10 @@ pub fn search_hybrid(
                 &chunks[idx].file_path,
                 !version_scores.is_empty(),
             );
+            let issue_path_score = issue_path_scores_map
+                .get(chunks[idx].file_path.as_str())
+                .copied()
+                .unwrap_or(0.0);
             (
                 idx,
                 evidence
@@ -789,6 +799,7 @@ pub fn search_hybrid(
                     + MODULE_OVERVIEW_PATH_WEIGHT * module_overview_score
                     + DEFAULT_TRANSFORM_PATH_WEIGHT * default_transform_score
                     + FOCUSED_INTENT_PATH_WEIGHT * focused_intent_score
+                    + ISSUE_PATH_WEIGHT * issue_path_score
                     + VERSION_PATH_WEIGHT * version_score
                     + VERSION_VARIANT_PATH_WEIGHT * variant_score,
             )
