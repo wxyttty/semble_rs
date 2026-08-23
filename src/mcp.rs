@@ -21,6 +21,10 @@ struct ServerState {
     indexes: HashMap<String, CacheEntry>,
     model: Option<String>,
     content_scope: crate::file_walker::ContentScope,
+    /// Encoder staged by the startup prewarm thread; taken by the first index
+    /// build so the first tool call does not pay the model-load latency.
+    prewarmed: std::sync::Arc<std::sync::Mutex<Option<crate::encoder::StaticEncoder>>>,
+    prewarm_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct CacheEntry {
@@ -86,10 +90,29 @@ impl RepoStamp {
 
 impl ServerState {
     fn new(model: Option<String>, content_scope: crate::file_walker::ContentScope) -> Self {
+        // Prewarm mirrors upstream semble's `_load_and_prewarm`: stage the
+        // embedding model while the server loop starts, so agents do not pay
+        // the load on their first call.
+        let prewarmed = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let prewarm_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let slot = std::sync::Arc::clone(&prewarmed);
+            let done = std::sync::Arc::clone(&prewarm_done);
+            let model = model.clone();
+            std::thread::spawn(move || {
+                let loaded = crate::encoder::StaticEncoder::load(model.as_deref()).ok();
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = loaded;
+                }
+                done.store(true, std::sync::atomic::Ordering::Release);
+            });
+        }
         Self {
             indexes: HashMap::new(),
             model,
             content_scope,
+            prewarmed,
+            prewarm_done,
         }
     }
 
@@ -108,12 +131,7 @@ impl ServerState {
             if is_git_url(repo) && !repo.starts_with("https://") && !repo.starts_with("http://") {
                 anyhow::bail!("only http(s) git URLs are accepted by MCP");
             }
-            let encoder = self
-                .model
-                .as_deref()
-                .map(|model| StaticEncoder::load(Some(model)))
-                .transpose()
-                .context("failed to load embedding model")?;
+            let encoder = Some(self.take_prewarmed().context("failed to load embedding model")?);
             let index = if is_git_url(repo) {
                 SembleIndex::from_git(repo, None, encoder, None, None, content_scope)?
             } else {
@@ -131,6 +149,28 @@ impl ServerState {
             .get(&cache_key)
             .map(|entry| &entry.index)
             .context("index disappeared while loading")
+    }
+
+    /// Consume the prewarmed encoder when it is ready; otherwise fall back to
+    /// a synchronous load (the prewarm thread may still be running or may
+    /// have failed - both are indistinguishable from "not staged yet").
+    fn take_prewarmed(&self) -> anyhow::Result<crate::encoder::StaticEncoder> {
+        use std::sync::atomic::Ordering;
+        loop {
+            if let Ok(mut guard) = self.prewarmed.lock() {
+                if let Some(encoder) = guard.take() {
+                    return Ok(encoder);
+                }
+            }
+            if self.prewarm_done.load(Ordering::Acquire) {
+                let encoder = match self.model.as_deref() {
+                    Some(model) => StaticEncoder::load(Some(model)),
+                    None => StaticEncoder::load(None),
+                };
+                return encoder.context("failed to load embedding model");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }
 

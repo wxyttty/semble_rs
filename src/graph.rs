@@ -90,20 +90,17 @@ impl DependencyGraph {
         language: &str,
         root: &Node,
     ) {
-        let symbols = extract_symbols(source, language, root);
-        let raw_imports = extract_imports(source, language, root);
-        let package_name = extract_package(source, language, root);
+        let node = build_file_node(file_path, source, language, root);
+        self.files.insert(file_path.to_string(), node);
+    }
 
-        self.files.insert(
-            file_path.to_string(),
-            FileNode {
-                symbols,
-                raw_imports,
-                depends_on: Vec::new(),
-                package_name,
-                source: source.to_string(),
-            },
-        );
+    /// Insert pre-built nodes; used by parallel indexing where workers build
+    /// nodes independently and the merge happens single-threaded in file
+    /// order so insertion stays deterministic.
+    pub fn insert_file_nodes<I: IntoIterator<Item = (String, FileNode)>>(&mut self, nodes: I) {
+        for (path, node) in nodes {
+            self.files.insert(path, node);
+        }
     }
 
     pub fn resolve_dependencies(&mut self) {
@@ -641,6 +638,21 @@ fn extract_imports(source: &str, language: &str, root: &Node) -> Vec<String> {
     }
 
     imports
+}
+
+/// Build a `FileNode` from an already-parsed tree. Free of `self` so
+/// parallel index builders can construct nodes on their own threads.
+pub fn build_file_node(_file_path: &str, source: &str, language: &str, root: &Node) -> FileNode {
+    let symbols = extract_symbols(source, language, root);
+    let raw_imports = extract_imports(source, language, root);
+    let package_name = extract_package(source, language, root);
+    FileNode {
+        symbols,
+        raw_imports,
+        depends_on: Vec::new(),
+        package_name,
+        source: source.to_string(),
+    }
 }
 
 fn extract_ruby_require(source: &str, call_node: &Node) -> Option<String> {

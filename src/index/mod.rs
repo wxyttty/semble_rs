@@ -88,7 +88,13 @@ impl SembleIndex {
             let embed_started = Instant::now();
             let loaded_bm25 = Bm25Index::load_binary(&cache::bm25_sidecar_path(&cache_path));
             if timing {
-                eprintln!("[semble_rs timing] warm_bm25_load={}", loaded_bm25.is_some());
+                eprintln!(
+                    "[semble_rs timing] warm_bm25_load={} bytes={}",
+                    loaded_bm25.is_some(),
+                    std::fs::metadata(cache::bm25_sidecar_path(&cache_path))
+                        .map(|m| m.len())
+                        .unwrap_or(0)
+                );
             }
             let semantic_index = if payload.embedding_count > 0 {
                 let values = cache::load_embeddings_raw(
