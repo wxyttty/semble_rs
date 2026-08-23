@@ -360,6 +360,18 @@ investigation started (strict-core file metrics): Top-1 0.500 -> 0.5598,
 Hit@5 0.7521 -> 0.7920; HitRegion 0.2423 -> 0.2658; nDCG@500 0.5415 ->
 0.5962.
 
+Update 2026-08-23 (follow-up agent, part 5): repository-disjoint
+generalization check on the untouched validation split (17 repos, 81
+instances), investigation-start binary (2201a9b) vs current HEAD: 13 of 14
+tracked metrics improved, none regressed beyond noise (recall_line -0.0019
+~ one line). core Top-1 +0.0864 (0.3704 -> 0.4568), MRR +0.0623, main-file
+Top-1 +0.0617, region Hit@5 +0.0123, HitFile +0.0066, HitRegion +0.0082,
+nDCG@100/300/500 +0.0448/+0.0487/+0.0348, first_useful_hit +0.0321. The
+three accepted changes (anchor spans, issue-path signal, demo-tree
+demotion) generalize beyond the dev repositories; no dev overfitting
+detected. The frozen blind split (16 repos, 65 instances) remains unrun -
+it should only be spent once this optimization round is declared final.
+
 Update 2026-08-23 (follow-up agent, part 3): the seed-expansion family is
 closed after a second measured failure. Dependency-graph second-hop
 promotion (top-3 seed files push neighbors into the pool at 0.35/0.25 of
