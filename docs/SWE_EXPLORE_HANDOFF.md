@@ -650,3 +650,19 @@ and a rejected precompute.
    oversubscription roughly doubles per-instance time. Avoid cache-version
    bumps between measurement rounds; warm-cache rounds run several times
    faster.
+
+Update 2026-08-23 (follow-up agent, part 9): external cross-check on
+openclaw-retrieval-eval (50 Chinese queries over the openclaw TS monorepo,
+17k files / 64k chunks; rubric: per-query 6 pts = Top-1 0/2 + Recall@5 0/2 +
+usability 0/2, line-overlap bonus, trap penalty). semble_rs CLI scored via
+the official compute_scores port: **126.0/300 = 42.0%** vs Python semble
+106.5 (35.5%) on the same Chinese queries (+6.5pt) and chunkhound 120.0
+(40.0%); reference points: semble-en 62.7%, not-ace-tool 63.0% (English
+queries - Chinese queries are structurally handicapped for BM25-tokenizing
+retrievers). Category heatmap: strongest G protocol 18/30, H tests 16/30,
+F multi-platform 15.5/30; weakest J detail-slices 6/30, C architecture
+8/30, D config/schema 8/30. Cold index of the monorepo: 77s total with
+graph_resolve_deps at 59.6s (77%) - resolve_dependencies scales
+super-linearly and is now the dominant cold-index cost on large repos;
+django-sized repos do not expose it. Run report:
+openclaw-retrieval-eval/runs/semble_rs-20260823.md.
