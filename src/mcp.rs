@@ -204,13 +204,20 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .get("include_text_files")
                 .and_then(Value::as_bool)
                 .map(|b| b);
+            let line_budget = args
+                .get("line_budget")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
             let started = Instant::now();
-            let results = state.index(repo, content_scope)?.search(
-                query,
-                top_k.max(1),
-                None,
-                None,
-                None,
+            let results = crate::search::fit_results_to_line_budget(
+                state.index(repo, content_scope)?.search(
+                    query,
+                    top_k.max(1),
+                    None,
+                    None,
+                    None,
+                ),
+                line_budget.unwrap_or(0),
             );
             let elapsed = started.elapsed().as_millis();
             let record_id = record_search("mcp", repo, query, top_k, elapsed, &results);

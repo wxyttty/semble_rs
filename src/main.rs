@@ -45,6 +45,9 @@ enum Commands {
         /// Index content scope: all, code, or docs (overrides --include-text-files)
         #[arg(long = "content", value_parser = ["all", "code", "docs"])]
         content: Option<String>,
+        /// Assemble results to fit a total line budget instead of capping by count
+        #[arg(long)]
+        line_budget: Option<usize>,
         /// Output as JSON (for agent/tool integration)
         #[arg(long)]
         json: bool,
@@ -527,6 +530,7 @@ fn main() {
             top_k,
             include_text_files,
             content,
+            line_budget,
             json,
             compact,
             strip,
@@ -537,7 +541,10 @@ fn main() {
             let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), model.as_deref());
 
             let started = Instant::now();
-            let results = index.search(query.as_str(), top_k, None, None, None);
+            let results = semble::search::fit_results_to_line_budget(
+                index.search(query.as_str(), top_k, None, None, None),
+                line_budget.unwrap_or(0),
+            );
             let _ = record_search(
                 "cli",
                 &path,

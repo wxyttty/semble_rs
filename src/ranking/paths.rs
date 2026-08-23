@@ -955,6 +955,33 @@ pub fn demo_tree_penalty(query: &str, file_path: &str) -> f64 {
     }
 }
 
+/// Queries about rules, ownership and boundaries are what an agent-contract
+/// file (AGENTS.md/CLAUDE.md) answers, yet its name matches nothing a query
+/// names, so normalised path scoring reads it as the worst match in the repo.
+/// Where chunk evidence already vouches for the file, lift the path score to
+/// parity with real code instead of merely reducing the handicap. Ported from
+/// upstream semble's `_contract_path_score`.
+pub fn agent_contract_path_score(query: &str, file_path: &str, path_score: f64, evidence: f64) -> f64 {
+    use once_cell::sync::Lazy;
+    static CONTRACT_INTENT_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r"(?i)\b(?:rule|rules|convention|conventions|guideline|guidelines|policy|policies|standard|standards|must|should|forbidden|allowed|responsib\w*|ownership|owns?|workflow|process|architecture|documented|document|documentation|structure|boundar\w*|principle\w*)\b",
+        )
+        .unwrap()
+    });
+    const CONTRACT_EVIDENCE_GATE: f64 = 0.3;
+    if !CONTRACT_INTENT_RE.is_match(query) || evidence < CONTRACT_EVIDENCE_GATE {
+        return path_score;
+    }
+    let name = file_path.replace('\\', "/");
+    let name = name.rsplit('/').next().unwrap_or(&name);
+    if matches!(name.to_ascii_lowercase().as_str(), "agents.md" | "claude.md") {
+        path_score.max(1.0)
+    } else {
+        path_score
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

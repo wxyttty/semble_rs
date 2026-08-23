@@ -9,7 +9,7 @@ use crate::ranking::boosting::is_symbol_query;
 use crate::ranking::{
     action_filename_path_scores, aggregate_file_scores, api_intent_path_score, apply_query_boost,
     default_transform_path_score, file_path_scores, file_version_scores, filename_path_scores,
-    focused_intent_path_score, identifier_path_score, issue_file_path_scores,
+    focused_intent_path_score, identifier_path_score, issue_file_path_scores, agent_contract_path_score,
     demo_tree_penalty, language_path_score, module_overview_path_score, rerank_topk, resolve_alpha,
     version_variant_path_score,
 };
@@ -17,7 +17,7 @@ use crate::tokens::{
     contains_cjk, extract_anchor_terms, extract_focused_query, is_architecture_query,
     semantic_query, split_identifier, tokenize_query,
 };
-use crate::types::{Chunk, MatchLine, SearchResult};
+pub use crate::types::{Chunk, MatchLine, SearchResult};
 
 const MIN_SCORE_RATIO: f64 = 0.12;
 const PATH_SCORE_WEIGHT: f64 = 0.45;
@@ -272,9 +272,68 @@ pub fn search_bm25(
     filter_low_scores(results)
 }
 
+/// Greedily admit ranked results while they fit in `line_budget` total lines.
+/// A result that no longer fits is skipped, never truncated, so a smaller
+/// later result can still fill what it would have consumed. Rank order is
+/// untouched: this filters, it never reorders. Ported from upstream semble's
+/// `_fit_to_budget` for agent callers working under a token budget.
+pub fn fit_results_to_line_budget(
+    results: Vec<SearchResult>,
+    line_budget: usize,
+) -> Vec<SearchResult> {
+    if line_budget == 0 {
+        return results;
+    }
+    let mut kept = Vec::with_capacity(results.len());
+    let mut remaining = line_budget;
+    for result in results {
+        let span = result.chunk.end_line.saturating_sub(result.chunk.start_line) + 1;
+        if span <= remaining {
+            remaining -= span;
+            kept.push(result);
+            if remaining == 0 {
+                break;
+            }
+        }
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn budget_chunk(start: usize, end: usize) -> SearchResult {
+        SearchResult {
+            chunk: Chunk::new("x".into(), format!("f{}.rs", start), start, end, None),
+            score: 1.0,
+            match_lines: vec![],
+        }
+    }
+
+    #[test]
+    fn line_budget_skips_oversized_and_backfills() {
+        let results = vec![
+            budget_chunk(1, 100),  // 100 行，装得下
+            budget_chunk(200, 500), // 301 行，超剩余预算 → 跳过
+            budget_chunk(600, 650), // 51 行，回填
+        ];
+        let kept = fit_results_to_line_budget(results, 160);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].chunk.start_line, 1);
+        assert_eq!(kept[1].chunk.start_line, 600);
+    }
+
+    #[test]
+    fn line_budget_zero_is_noop_and_order_preserved() {
+        let results = vec![budget_chunk(5, 10), budget_chunk(1, 3)];
+        let kept = fit_results_to_line_budget(results.clone(), 0);
+        assert_eq!(kept.len(), 2);
+        let kept = fit_results_to_line_budget(results, 4);
+        assert_eq!(kept.len(), 1);
+        // 首个结果 6 行超预算被跳过，3 行的次位结果回填——rank 序保持。
+        assert_eq!(kept[0].chunk.start_line, 1);
+    }
 
     #[test]
     fn anchor_span_picks_contiguous_cluster_with_context_pad() {
@@ -420,6 +479,9 @@ const SEMANTIC_TRIM_RESULTS: usize = 5;
 // embedding-window fallback below takes over.
 const ANCHOR_MIN_SPAN_LINES: usize = 28;
 const ANCHOR_CONTEXT_LINES: usize = 14;
+// A declaration line whose name is named in the issue is stronger evidence
+// than a text mention of the same word elsewhere in the file.
+const SYMBOL_DECLARATION_BONUS: f64 = 2.0;
 // The dominant anchor chain must carry this share of the chunk's total
 // anchor mass; otherwise the anchors are scattered (e.g. the same identifier
 // in error strings or unrelated definitions) and the embedding window is
@@ -587,7 +649,18 @@ fn refine_result_regions(
             continue;
         }
         let lines: Vec<&str> = chunk.content.lines().collect();
-        if let Some((lo, hi)) = select_anchor_span(&anchor_line_scores(&lines, anchors)) {
+        let mut scores = anchor_line_scores(&lines, anchors);
+        // Declaration lines for symbols the issue names outright get a bonus:
+        // the tree says "defined here", text matching only says "mentioned".
+        for (name, line) in chunk.symbols.iter().zip(&chunk.symbol_lines) {
+            if let Some((_, weight)) = anchors.iter().find(|(term, _)| term == name) {
+                let rel = line.saturating_sub(chunk.start_line);
+                if rel < scores.len() {
+                    scores[rel] += weight * SYMBOL_DECLARATION_BONUS;
+                }
+            }
+        }
+        if let Some((lo, hi)) = select_anchor_span(&scores) {
             anchor_spans.push((position, lo, hi));
             continue;
         }
@@ -754,10 +827,15 @@ pub fn search_hybrid(
             } else {
                 0.0
             };
-            let path_score = path_scores
-                .get(chunks[idx].file_path.as_str())
-                .copied()
-                .unwrap_or(0.0);
+            let path_score = agent_contract_path_score(
+                query,
+                &chunks[idx].file_path,
+                path_scores
+                    .get(chunks[idx].file_path.as_str())
+                    .copied()
+                    .unwrap_or(0.0),
+                evidence,
+            );
             let api_path_score = api_intent_path_score(query, &chunks[idx].file_path);
             let identifier_score = identifier_path_score(query, &chunks[idx].file_path);
             let language_score = language_path_score(query, &chunks[idx].file_path);
