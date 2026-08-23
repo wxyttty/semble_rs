@@ -369,8 +369,16 @@ Top-1 +0.0617, region Hit@5 +0.0123, HitFile +0.0066, HitRegion +0.0082,
 nDCG@100/300/500 +0.0448/+0.0487/+0.0348, first_useful_hit +0.0321. The
 three accepted changes (anchor spans, issue-path signal, demo-tree
 demotion) generalize beyond the dev repositories; no dev overfitting
-detected. The frozen blind split (16 repos, 65 instances) remains unrun -
-it should only be spent once this optimization round is declared final.
+detected.
+
+Update 2026-08-23 (final): frozen blind split consumed (16 repos, 65
+instances, same binary pair). 13 of 14 metrics improved: core Top-1
+0.3846 -> 0.4154 (+0.0308), Hit@5 +0.0154, MRR +0.0282, main-file Top-1
++0.0308, region Hit@5 +0.0153, HitFile +0.0254, nDCG@100/300/500
++0.0216/+0.0183/+0.0141, first_useful_hit +0.0246; recall_line -0.0029 is
+line-level noise. Direction and magnitude are consistent with dev and
+validation across all three splits - the round is real and closed.
+Result file: benchmarks/swe_explore/results/blind_final.json.
 
 Update 2026-08-23 (follow-up agent, part 3): the seed-expansion family is
 closed after a second measured failure. Dependency-graph second-hop
