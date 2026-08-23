@@ -94,6 +94,12 @@ impl DependencyGraph {
         self.files.insert(file_path.to_string(), node);
     }
 
+    /// Drop a file's node before a refresh re-adds it; dangling edges are
+    /// cleaned up by the following `resolve_dependencies` pass.
+    pub fn remove_file(&mut self, file_path: &str) -> bool {
+        self.files.remove(file_path).is_some()
+    }
+
     /// Insert pre-built nodes; used by parallel indexing where workers build
     /// nodes independently and the merge happens single-threaded in file
     /// order so insertion stays deterministic.

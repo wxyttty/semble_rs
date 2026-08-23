@@ -54,7 +54,7 @@ struct FileWork {
     parse_ms: u128,
 }
 
-fn process_one_file(
+pub(crate) fn process_one_file(
     file_path: &std::path::Path,
     display_root: &std::path::Path,
     skip_chunks: bool,
@@ -124,6 +124,261 @@ fn process_one_file(
         node,
         io_ms,
         parse_ms,
+    })
+}
+
+
+/// Parallel per-chunk tokenization for BM25 document construction.
+pub(crate) fn build_bm25_documents(
+    chunks: &[Chunk],
+) -> (Vec<Vec<String>>, u128) {
+    let started = Instant::now();
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 16);
+    let tok_slice = chunks.len().div_ceil(workers).max(1);
+    let docs = std::thread::scope(|scope| {
+        let parts: Vec<_> = chunks
+            .chunks(tok_slice)
+            .map(|slice| {
+                scope.spawn(move || {
+                    slice
+                        .iter()
+                        .map(|chunk| tokenize(&enrich_for_bm25_for_cache(chunk)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|h| h.join().expect("bm25 tokenizer panicked"))
+            .collect()
+    });
+    (docs, started.elapsed().as_millis())
+}
+
+
+#[derive(Debug, Default)]
+pub(crate) struct StampDiff {
+    pub removed: Vec<String>,
+    pub modified: Vec<String>,
+    pub added: Vec<String>,
+}
+
+pub(crate) fn diff_file_stamps(
+    old: &[crate::index::cache::FileStamp],
+    new: &[crate::index::cache::FileStamp],
+) -> StampDiff {
+    use std::collections::HashMap;
+    let mut diff = StampDiff::default();
+    let old_map: HashMap<&str, (u64, u128)> = old
+        .iter()
+        .map(|f| (f.relative_path.as_str(), (f.size, f.modified_nanos)))
+        .collect();
+    for stamp in new {
+        match old_map.get(stamp.relative_path.as_str()) {
+            Some(&(size, nanos)) if size == stamp.size && nanos == stamp.modified_nanos => {}
+            Some(_) => diff.modified.push(stamp.relative_path.clone()),
+            None => diff.added.push(stamp.relative_path.clone()),
+        }
+    }
+    for f in old {
+        if !new.iter().any(|n| n.relative_path == f.relative_path) {
+            diff.removed.push(f.relative_path.clone());
+        }
+    }
+    diff
+}
+
+/// Freshly-built sidecar contents from an incremental refresh, to persist
+/// alongside the patched payload by the caller.
+pub(crate) struct RefreshSidecars {
+    pub flat_embeddings: Vec<f32>,
+    pub bm25_docs: Vec<Vec<String>>,
+    pub reused_rows: usize,
+}
+
+/// Patch a cached index in place for a changed file set. Unchanged files keep
+/// their chunks verbatim and their embedding rows are copied byte-for-byte;
+/// only added/modified files are re-parsed and re-encoded. An agent editing a
+/// handful of files between queries re-encodes a handful of chunks instead of
+/// the whole repository.
+///
+/// On any internal inconsistency (missing sidecar rows, dimension drift) the
+/// caller falls back to a full rebuild.
+
+pub(crate) fn content_hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(crate) fn apply_incremental_refresh(
+    root: &Path,
+    display_root: &Path,
+    cache_path: &Path,
+    payload: &mut crate::index::cache::CachedIndex,
+    new_stamp: &[crate::index::cache::FileStamp],
+    diff: &StampDiff,
+    encoder: &StaticEncoder,
+    timing: bool,
+) -> Result<RefreshSidecars> {
+    use std::collections::{HashMap, HashSet};
+
+    let started = Instant::now();
+    // embedding_count is the ELEMENT count (rows * dim), matching the cache
+    // writer and the sidecar's byte-length check.
+    let dim = payload.embedding_dim;
+    if dim == 0 || payload.embedding_count != payload.chunks.len() * dim {
+        bail!("incremental refresh needs consistent cached rows");
+    }
+
+    // Old rows in original order, parallel to the stored flat embeddings.
+    let old_hashes: Vec<u64> = payload
+        .chunks
+        .iter()
+        .map(|c| content_hash(&c.content))
+        .collect();
+    let mut old_by_path: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, c) in payload.chunks.iter().enumerate() {
+        old_by_path.entry(c.file_path.as_str()).or_default().push(i);
+    }
+
+    let dirty: HashSet<&str> = diff
+        .modified
+        .iter()
+        .chain(diff.added.iter())
+        .map(|s| s.as_str())
+        .collect();
+
+    // New chunk list with per-chunk reuse plan.
+    let mut new_chunks: Vec<Chunk> = Vec::with_capacity(payload.chunks.len());
+    let mut reuse_plan: Vec<Option<usize>> = Vec::with_capacity(payload.chunks.len());
+    for stamp in new_stamp {
+        let path = stamp.relative_path.as_str();
+        if dirty.contains(path) || diff.removed.iter().any(|r| r == path) {
+            continue;
+        }
+        if let Some(rows) = old_by_path.get(path) {
+            for &row in rows {
+                new_chunks.push(payload.chunks[row].clone());
+                reuse_plan.push(Some(row));
+            }
+        }
+    }
+
+    let mut graph_updates: Vec<(String, crate::graph::FileNode)> = Vec::new();
+    for file in diff.modified.iter().chain(diff.added.iter()) {
+        let absolute = root.join(file);
+        if let Some(work) = process_one_file(&absolute, display_root, false, false) {
+            for c in work.chunks {
+                reuse_plan.push(None);
+                new_chunks.push(c);
+            }
+            if let Some(node_pair) = work.node {
+                graph_updates.push(node_pair);
+            }
+        }
+    }
+
+    // Graph patch: drop stale nodes, add refreshed ones, then one resolve pass.
+    for path in diff.removed.iter().chain(diff.modified.iter()) {
+        payload.graph.remove_file(path);
+    }
+    for (path, node) in graph_updates {
+        payload.graph.files.insert(path, node);
+    }
+    payload.graph.resolve_dependencies();
+
+    // Embedding assembly: copy reused rows, batch-encode the rest.
+    let reused_rows = reuse_plan.iter().filter(|p| p.is_some()).count();
+    let encode_indices: Vec<(usize, usize)> = {
+        let mut next_encoded = payload.embedding_count;
+        let mut pairs = Vec::new();
+        for (idx, plan) in reuse_plan.iter().enumerate() {
+            if plan.is_none() {
+                pairs.push((idx, next_encoded));
+                next_encoded += 1;
+            }
+        }
+        pairs
+    };
+    let total_rows = new_chunks.len();
+    let _ = timing;
+    let encode_texts: Vec<String> = encode_indices
+        .iter()
+        .map(|(idx, _)| new_chunks[*idx].content.clone())
+        .collect();
+    // Batch-encode chunks without a reusable row; keyed by new chunk index.
+    let mut fresh_encoded: HashMap<usize, Vec<f32>> = HashMap::new();
+    {
+        let pending: Vec<usize> = reuse_plan
+            .iter()
+            .enumerate()
+            .filter(|(_, plan)| plan.is_none())
+            .map(|(i, _)| i)
+            .collect();
+        if !pending.is_empty() {
+            let texts: Vec<String> = pending.iter().map(|&i| new_chunks[i].content.clone()).collect();
+            let matrix = encoder.encode_batch(&texts)?;
+            for (row, &idx) in matrix.rows().into_iter().zip(pending.iter()) {
+                fresh_encoded.insert(idx, row.iter().copied().collect());
+            }
+        }
+    }
+
+    // Old rows in original order, parallel to the stored flat sidecar.
+    let old_flat: Vec<f32> = match crate::index::cache::load_embeddings_raw(
+        &crate::index::cache::embeddings_sidecar_path(cache_path),
+        payload.embedding_count,
+        dim,
+    ) {
+        Some(values) => values,
+        None => bail!("incremental refresh: embeddings sidecar unreadable"),
+    };
+
+    // Assemble the flat matrix in the NEW row order.
+    let mut flat: Vec<f32> = Vec::with_capacity(total_rows * dim);
+    for (idx, plan) in reuse_plan.iter().enumerate() {
+        match plan {
+            Some(row) => flat.extend_from_slice(&old_flat[row * dim..(row + 1) * dim]),
+            None => flat.extend_from_slice(&fresh_encoded[&idx]),
+        }
+    }
+    if timing {
+        eprintln!(
+            "[semble_rs timing] incremental_parse_encode={}ms rows {} -> {} (reused {}, encoded {})",
+            started.elapsed().as_millis(),
+            payload.embedding_count,
+            total_rows,
+            reused_rows,
+            encode_texts.len()
+        );
+    }
+
+    // BM25 rebuild: parallel tokenization + index construction, persisted in
+    // the binary format the warm loader reads.
+    let (bm25_docs, tokenize_ms) = build_bm25_documents(&new_chunks);
+    let bm25_index = crate::bm25::Bm25Index::new(&bm25_docs);
+    let _ = bm25_index.save_binary(&crate::index::cache::bm25_sidecar_path(cache_path));
+    if timing {
+        eprintln!(
+            "[semble_rs timing] incremental_bm25_tokenize={}ms",
+            tokenize_ms
+        );
+    }
+
+    payload.chunks = new_chunks;
+    // Element count (rows * dim), matching the sidecar's byte-length check.
+    payload.embedding_count = total_rows * dim;
+    payload.embedding_dim = dim;
+    payload.files = new_stamp.to_vec();
+    Ok(RefreshSidecars {
+        flat_embeddings: flat,
+        bm25_docs,
+        reused_rows,
     })
 }
 
@@ -282,32 +537,7 @@ pub fn create_index_from_path(
         );
     }
 
-    // Tokenization is per-chunk pure work; slice across threads and keep
-    // slice order so document ids stay deterministic.
-    let tokenize_started = Instant::now();
-    let bm25_workers = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .clamp(1, 16);
-    let tok_slice = chunks.len().div_ceil(bm25_workers).max(1);
-    let bm25_docs: Vec<Vec<String>> = std::thread::scope(|scope| {
-        let parts: Vec<_> = chunks
-            .chunks(tok_slice)
-            .map(|slice| {
-                scope.spawn(move || {
-                    slice
-                        .iter()
-                        .map(|chunk| tokenize(&enrich_for_bm25_for_cache(chunk)))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        parts
-            .into_iter()
-            .flat_map(|h| h.join().expect("bm25 tokenizer panicked"))
-            .collect()
-    });
-    let tokenize_ms = tokenize_started.elapsed().as_millis();
+    let (bm25_docs, tokenize_ms) = build_bm25_documents(&chunks);
     let new_started = Instant::now();
     let bm25_index = Bm25Index::new(&bm25_docs);
     if timing {

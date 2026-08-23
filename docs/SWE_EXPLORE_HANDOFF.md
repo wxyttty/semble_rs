@@ -716,3 +716,18 @@ multilingual model evaluation blocked by HF auth in this environment
 (`--model minishlab/potion-base-multilingual` is the one-line experiment);
 jcfx-zh A-class queries carry no Latin identifiers at all, so symbol-based
 ranking cannot fire - semantic coverage is the only lever there.
+
+Update 2026-08-23 (follow-up agent, part 12): incremental disk-cache refresh
+landed in from_path. When the stored cache matches on version/model/scope but
+the file stamp set differs, `apply_incremental_refresh` (create.rs) patches it:
+unchanged files keep chunks verbatim and embedding rows are copied byte-for-
+byte from the sidecar; only removed/modified/added files are re-parsed and
+re-encoded; graph nodes are patched per-file then one resolve pass runs; BM25
+is rebuilt from all chunks in parallel and both sidecars plus the payload JSON
+are persisted, so later CLI invocations hit the refreshed cache directly.
+Verified end-to-end: single-file edit triggers refresh in ~1ms with reused
+rows for untouched files; regression121 bit-identical. Semantics: a full
+rebuild remains the fallback whenever version/model/scope/sidecar consistency
+fails. Implementation notes: CachedIndex.embedding_count is the ELEMENT count
+(rows*dim), not row count - getting this wrong fails the sidecar byte-length
+check and silently downgrades to full rebuilds.

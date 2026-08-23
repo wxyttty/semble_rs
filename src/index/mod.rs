@@ -72,6 +72,61 @@ impl SembleIndex {
 
         let cache_path = cache::cache_path(&path, encoder.model_id(), content_scope_tag(content_scope));
         let stamp = cache::source_stamp(&path, extensions, ignore, content_scope);
+
+        // Incremental refresh: same model/scope but a changed file set. Patch
+        // the cached payload in place and persist it, so an agent's edits
+        // re-encode only the touched files instead of the whole repository.
+        // After this, the normal warm path below hits naturally.
+        // Incremental refresh: same model/scope but a changed file set. Patch
+        // the cached payload in place and persist it, so an agent's edits
+        // re-encode only the touched files instead of the whole repository.
+        // After this, the normal warm path below hits naturally.
+        if let Some(new_stamp) = stamp.as_ref() {
+            let stale = cache::load(&cache_path).filter(|payload| {
+                payload.version == cache::CACHE_VERSION
+                    && payload.model_id == encoder.model_id()
+                    && payload.content_scope == content_scope_tag(content_scope)
+                    && payload.files != *new_stamp
+            });
+            if timing {
+                eprintln!("[semble_rs timing] incremental_candidate={}", stale.is_some());
+            }
+            if let Some(mut stale_payload) = stale {
+                let refresh_started = Instant::now();
+                let diff = create::diff_file_stamps(&stale_payload.files, new_stamp);
+                match create::apply_incremental_refresh(
+                    &path,
+                    &path,
+                    &cache_path,
+                    &mut stale_payload,
+                    new_stamp,
+                    &diff,
+                    &encoder,
+                    timing,
+                ) {
+                    Ok(sidecars) => {
+                        let _ = cache::save_embeddings_raw_flat(
+                            &cache::embeddings_sidecar_path(&cache_path),
+                            &sidecars.flat_embeddings,
+                        );
+                        cache::save(&cache_path, &stale_payload);
+                        if timing {
+                            eprintln!(
+                                "[semble_rs timing] incremental_refresh={}ms removed={} modified={} added={} reused_rows={}",
+                                refresh_started.elapsed().as_millis(),
+                                diff.removed.len(),
+                                diff.modified.len(),
+                                diff.added.len(),
+                                sidecars.reused_rows,
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[semble_rs timing] incremental_refresh_err={}", e);
+                    }
+                }
+            }
+        }
         let cached = stamp.as_ref().and_then(|stamp| {
             let load_started = Instant::now();
             let payload = cache::load(&cache_path)?;
