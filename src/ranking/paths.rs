@@ -934,6 +934,27 @@ pub fn issue_file_path_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, 
     scores
 }
 
+/// Demote example/sample/demo trees when the issue reads as a bug or feature
+/// report: repair targets live in library source, while example scripts
+/// merely reference it (measured: 0.14% of GT core files sit in such trees,
+/// yet they displace core files in 2.7% of dev instances). No wording
+/// exemption: reproduction sections label themselves "Example:", so any
+/// mention-based opt-out fires on nearly every issue. Callers gate it on
+/// long issue-style queries so short queries keep their behaviour.
+pub fn demo_tree_penalty(query: &str, file_path: &str) -> f64 {
+    let _ = query;
+    let normalised = file_path.replace('\\', "/").to_ascii_lowercase();
+    let segments: Vec<&str> = normalised.split('/').collect();
+    let is_demo_tree = segments
+        .iter()
+        .any(|segment| matches!(*segment, "examples" | "example" | "samples" | "sample" | "demos" | "demo"));
+    if is_demo_tree {
+        -1.5
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1365,6 +1386,17 @@ mod tests {
             ),
             0.0
         );
+    }
+
+    #[test]
+    fn test_demo_tree_penalty_scope() {
+        // No wording exemption: reproduction sections say "Example:" on
+        // almost every issue, which used to neutralise the penalty.
+        let issue = "AttributeError when calling uptime; Example: ansible -m debug";
+        assert_eq!(demo_tree_penalty(issue, "examples/plugins/uptime.py"), -1.5);
+        assert_eq!(demo_tree_penalty(issue, "lib/plugins/uptime.py"), 0.0);
+        assert_eq!(demo_tree_penalty(issue, "django/template/base.py"), 0.0);
+        assert_eq!(demo_tree_penalty("", "a/b/examples/x.py"), -1.5);
     }
 
     #[test]

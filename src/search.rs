@@ -10,7 +10,7 @@ use crate::ranking::{
     action_filename_path_scores, aggregate_file_scores, api_intent_path_score, apply_query_boost,
     default_transform_path_score, file_path_scores, file_version_scores, filename_path_scores,
     focused_intent_path_score, identifier_path_score, issue_file_path_scores,
-    language_path_score, module_overview_path_score, rerank_topk, resolve_alpha,
+    demo_tree_penalty, language_path_score, module_overview_path_score, rerank_topk, resolve_alpha,
     version_variant_path_score,
 };
 use crate::tokens::{
@@ -45,7 +45,6 @@ const FOCUSED_NOVEL_BASE: f64 = 0.3;
 // Exact path mentions in an issue are near-direct evidence; stronger than
 // the fuzzy word-level FILENAME_PATH_WEIGHT family.
 const ISSUE_PATH_WEIGHT: f64 = 1.2;
-
 fn path_score_weight(query: &str) -> f64 {
     let lower = query.to_ascii_lowercase();
     let diagnostic = [
@@ -787,6 +786,13 @@ pub fn search_hybrid(
                 .get(chunks[idx].file_path.as_str())
                 .copied()
                 .unwrap_or(0.0);
+            // Demo-tree demotion only for long issue-style queries, where
+            // repair-target intent is meaningful.
+            let demo_penalty = if focused_view.is_some() {
+                demo_tree_penalty(query, &chunks[idx].file_path)
+            } else {
+                0.0
+            };
             (
                 idx,
                 evidence
@@ -800,6 +806,7 @@ pub fn search_hybrid(
                     + DEFAULT_TRANSFORM_PATH_WEIGHT * default_transform_score
                     + FOCUSED_INTENT_PATH_WEIGHT * focused_intent_score
                     + ISSUE_PATH_WEIGHT * issue_path_score
+                    + demo_penalty
                     + VERSION_PATH_WEIGHT * version_score
                     + VERSION_VARIANT_PATH_WEIGHT * variant_score,
             )

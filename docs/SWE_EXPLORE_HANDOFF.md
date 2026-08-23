@@ -325,6 +325,41 @@ a semantic-similarity filter on candidate terms is the untested variant).
 Also rejected with evidence: top-10 seat deduplication (results are already
 one chunk per file).
 
+Update 2026-08-23 (follow-up agent, part 4): demo-tree demotion - the
+strongest single change of the investigation. Bug/feature issues name
+repair targets in library source, while `examples/` scripts merely reference
+it; measured 0.14% of GT core files sit in such trees, yet example files
+displaced core files both inside the visible top-5 (16 instances, first
+estimate) and, more importantly, pushed them out of it entirely.
+`demo_tree_penalty` (src/ranking/paths.rs) subtracts 1.5 from any candidate
+whose path has an examples/example/samples/sample/demos/demo segment,
+gated on long issue-style queries (focused view) so short queries keep
+their behaviour. Two design notes recorded by failure: (1) a wording
+exemption ("issue mentions example") is useless - reproduction sections
+label themselves "Example:" on nearly every issue and neutralised the
+penalty completely; the 0.14% GT cost makes unconditional demotion correct.
+(2) -0.6 was too weak to displace filename-exact matches like
+`examples/scripts/uptime.py`; -1.5 flips them.
+
+dev702 vs the issue-path baseline - every tracked metric improved:
+
+| metric | baseline | demo penalty | delta |
+| --- | ---: | ---: | ---: |
+| strict core Top-1 | 0.5271 | 0.5598 | +0.0328 |
+| strict core Hit@5 | 0.7692 | 0.7920 | +0.0228 |
+| core MRR | 0.6249 | 0.6540 | +0.0291 |
+| main Top-1 / Hit@5 | 0.3746 / 0.5954 | 0.3917 / 0.6197 | +0.0171 / +0.0242 |
+| region Hit@5 | 0.7151 | 0.7407 | +0.0256 |
+| HitFile / HitRegion | 0.3099 / 0.2548 | 0.3246 / 0.2658 | +0.0147 / +0.0110 |
+| Precision / Recall-line | 0.2376 / 0.1041 | 0.2463 / 0.1075 | +0.0087 / +0.0034 |
+| nDCG@300 / @500 | 0.5423 / 0.5714 | 0.5666 / 0.5962 | +0.0243 / +0.0248 |
+| first_useful_hit | 0.6145 | 0.6419 | +0.0274 |
+
+regression121 bit-identical. Cumulative dev702 standing since the SWE
+investigation started (strict-core file metrics): Top-1 0.500 -> 0.5598,
+Hit@5 0.7521 -> 0.7920; HitRegion 0.2423 -> 0.2658; nDCG@500 0.5415 ->
+0.5962.
+
 Update 2026-08-23 (follow-up agent, part 3): the seed-expansion family is
 closed after a second measured failure. Dependency-graph second-hop
 promotion (top-3 seed files push neighbors into the pool at 0.35/0.25 of
