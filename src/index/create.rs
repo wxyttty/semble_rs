@@ -236,11 +236,6 @@ pub(crate) fn apply_incremental_refresh(
     }
 
     // Old rows in original order, parallel to the stored flat embeddings.
-    let old_hashes: Vec<u64> = payload
-        .chunks
-        .iter()
-        .map(|c| content_hash(&c.content))
-        .collect();
     let mut old_by_path: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, c) in payload.chunks.iter().enumerate() {
         old_by_path.entry(c.file_path.as_str()).or_default().push(i);

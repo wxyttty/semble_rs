@@ -16,9 +16,9 @@ use crate::types::Chunk;
 // instead of re-tokenizing every chunk (was ~450ms on django-sized repos).
 // v5: CJK runs indexed as overlapping bigrams; bump rebuilds BM25 sidecars
 // whose postings were built from whole-run tokens.
-// v7: cjk_expansion co-occurrence table mined from the corpus; bump forces
-// a rebuild so the table exists for queries.
-pub(crate) const CACHE_VERSION: u32 = 7;
+// v8: root_path recorded in the payload and a .meta.json sidecar written
+// per entry, enabling lazy orphan cleanup (repos that no longer exist).
+pub(crate) const CACHE_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -31,6 +31,9 @@ pub(crate) struct FileStamp {
 pub(crate) struct CachedIndex {
     pub version: u32,
     pub model_id: String,
+    /// Absolute path of the indexed repository, for lazy orphan cleanup.
+    #[serde(default)]
+    pub root_path: String,
     pub content_scope: String,
     pub files: Vec<FileStamp>,
     pub chunks: Vec<Chunk>,
@@ -124,6 +127,76 @@ pub(crate) fn bm25_sidecar_path(path: &Path) -> PathBuf {
     path.with_extension("bm25.bin")
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct CacheEntryMeta {
+    pub root: String,
+}
+
+fn meta_path(path: &Path) -> PathBuf {
+    path.with_extension("meta.json")
+}
+
+pub(crate) fn write_meta(cache_path: &Path, root: &str) {
+    let meta = CacheEntryMeta { root: root.to_string() };
+    if let Ok(bytes) = serde_json::to_vec(&meta) {
+        let _ = fs::write(meta_path(cache_path), bytes);
+    }
+}
+
+/// Remove cache entries whose source repository no longer exists on disk.
+/// Returns the number of entries removed. Reads only the tiny .meta.json
+/// sidecars, never the full payloads, so a scan is cheap even with many
+/// large indexes.
+pub(crate) fn cleanup_orphans(cache_dir: &Path) -> usize {
+    let mut removed = 0usize;
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !name.starts_with("index-") || !name.ends_with(".json") {
+            continue;
+        }
+        let stem = path.with_extension("");
+        let meta_file = path.with_extension("meta.json");
+        let root = match fs::read_to_string(&meta_file)
+            .ok()
+            .and_then(|bytes| serde_json::from_str::<CacheEntryMeta>(&bytes).ok())
+        {
+            Some(meta) => meta.root,
+            // Legacy entry without meta: keep it, it will age out on the
+            // next version bump like every other legacy artifact.
+            None => continue,
+        };
+        let _ = stem; // stem unused beyond clarity
+        if !std::path::Path::new(&root).is_dir() {
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(path.with_extension("embeddings.f32le"));
+            let _ = fs::remove_file(path.with_extension("bm25.bin"));
+            let _ = fs::remove_file(&meta_file);
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Lazy throttle: run orphan cleanup at most once every 6 hours per user.
+/// Called from startup paths where a few extra milliseconds are invisible.
+pub(crate) fn cleanup_orphans_lazy() -> usize {
+    let marker = cache_dir().join(".last_cleanup");
+    let fresh = fs::metadata(&marker)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|elapsed| elapsed.as_secs() < 6 * 3600);
+    if fresh {
+        return 0;
+    }
+    let _ = fs::write(&marker, b"");
+    cleanup_orphans(&cache_dir())
+}
+
 pub(crate) fn save_embeddings_raw_flat(path: &Path, values: &[f32]) -> Result<()> {
     let mut bytes = Vec::with_capacity(values.len() * 4);
     for value in values {
@@ -174,6 +247,8 @@ mod tests {
         let payload = CachedIndex {
             version: CACHE_VERSION,
             model_id: "test".into(),
+            root_path: String::new(),
+            cjk_expansion: Vec::new(),
             content_scope: "code".into(),
             files: stamp.clone(),
             chunks: Vec::new(),

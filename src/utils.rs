@@ -62,3 +62,36 @@ pub fn format_results(header: &str, results: &[SearchResult]) -> String {
     }
     lines.join("\n")
 }
+
+/// Fail fast on a bad repository root before any indexing work starts.
+/// Guards against the two classic accidents: a typo'd path, and pointing the
+/// tool at a filesystem or home directory root where "index everything" is
+/// never what anyone meant. Home can be allowed explicitly with
+/// SEMBLE_ALLOW_HOME=1.
+pub fn validate_root(path: &std::path::Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("path does not exist: {}", path.display()));
+    }
+    if !path.is_dir() {
+        return Err(format!("path is not a directory: {}", path.display()));
+    }
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if canonical.parent().is_none() {
+        return Err(format!(
+            "refusing to index a filesystem root: {}",
+            canonical.display()
+        ));
+    }
+    if std::env::var_os("SEMBLE_ALLOW_HOME").is_some_and(|v| v == "1") {
+        return Ok(());
+    }
+    if let Some(home) = dirs::home_dir() {
+        if canonical == home {
+            return Err(format!(
+                "refusing to index the home directory ({}); set SEMBLE_ALLOW_HOME=1 to override",
+                canonical.display()
+            ));
+        }
+    }
+    Ok(())
+}

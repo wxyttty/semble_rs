@@ -131,6 +131,13 @@ impl ServerState {
             if is_git_url(repo) && !repo.starts_with("https://") && !repo.starts_with("http://") {
                 anyhow::bail!("only http(s) git URLs are accepted by MCP");
             }
+            if !is_git_url(repo) {
+                if let Err(message) =
+                    crate::utils::validate_root(std::path::Path::new(repo))
+                {
+                    anyhow::bail!("{message}");
+                }
+            }
             let encoder = Some(self.take_prewarmed().context("failed to load embedding model")?);
             let index = if is_git_url(repo) {
                 SembleIndex::from_git(repo, None, encoder, None, None, content_scope)?

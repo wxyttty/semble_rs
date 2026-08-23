@@ -49,6 +49,13 @@ enum Commands {
         #[arg(long)]
         model: Option<String>,
     },
+    /// Incrementally refresh this repo's index for changed files only (internal)
+    #[command(hide = true)]
+    Refresh {
+        /// Local path (default: current directory)
+        #[arg(default_value = ".")]
+        path: String,
+    },
     /// Search a codebase with keyword/symbol query
     Search {
         /// Keyword, symbol, or function name to search for
@@ -575,6 +582,21 @@ fn main() {
                 }
             }
         }
+        Commands::Refresh { path } => {
+            if let Err(message) = semble::utils::validate_root(std::path::Path::new(&path)) {
+                eprintln!("error: {message}");
+                process::exit(2);
+            }
+            let mut index = build_index_scoped(&path, resolve_scope(&None, false), None);
+            match index.refresh_incremental() {
+                Ok(0) => println!("index already up to date"),
+                Ok(changed) => println!("{changed} files refreshed"),
+                Err(e) => {
+                    eprintln!("refresh failed: {e:#}");
+                    process::exit(1);
+                }
+            }
+        }
         Commands::Search {
             query,
             path,
@@ -891,6 +913,11 @@ fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> Sem
 }
 
 fn build_index_scoped(path: &str, scope: semble::file_walker::ContentScope, model: Option<&str>) -> SembleIndex {
+    // Fail fast on bad roots before the encoder/model is paid for.
+    if let Err(message) = semble::utils::validate_root(std::path::Path::new(path)) {
+        eprintln!("error: {message}");
+        process::exit(2);
+    }
     let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
     let started = std::time::Instant::now();
     let encoder = model.map(|m| {

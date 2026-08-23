@@ -40,6 +40,8 @@ pub struct SembleIndex {
     language_mapping: HashMap<String, Vec<usize>>,
     cjk_expansion: Vec<(String, Vec<String>)>,
     graph: DependencyGraph,
+    /// Per-file stamps captured at index time, enabling incremental refresh.
+    file_stamps: Vec<crate::index::cache::FileStamp>,
 }
 
 impl SembleIndex {
@@ -52,6 +54,8 @@ impl SembleIndex {
     ) -> Result<Self> {
         let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
         let started = Instant::now();
+        // Lazy orphan sweep: throttled internally, reads only meta sidecars.
+        let _ = crate::index::cache::cleanup_orphans_lazy();
         let path = path.as_ref();
         if !path.exists() {
             bail!("Path does not exist: {}", path.display());
@@ -77,21 +81,27 @@ impl SembleIndex {
         // Incremental refresh: same model/scope but a changed file set. Patch
         // the cached payload in place and persist it, so an agent's edits
         // re-encode only the touched files instead of the whole repository.
-        // After this, the normal warm path below hits naturally.
         // Incremental refresh: same model/scope but a changed file set. Patch
         // the cached payload in place and persist it, so an agent's edits
         // re-encode only the touched files instead of the whole repository.
         // After this, the normal warm path below hits naturally.
         if let Some(new_stamp) = stamp.as_ref() {
-            let stale = cache::load(&cache_path).filter(|payload| {
+            let loaded = cache::load(&cache_path);
+            if timing {
+                eprintln!(
+                    "[semble_rs timing] cache_present={} stamps_differ={}",
+                    loaded.is_some(),
+                    loaded
+                        .as_ref()
+                        .is_some_and(|p| p.files != *new_stamp)
+                );
+            }
+            let stale = loaded.filter(|payload| {
                 payload.version == cache::CACHE_VERSION
                     && payload.model_id == encoder.model_id()
                     && payload.content_scope == content_scope_tag(content_scope)
                     && payload.files != *new_stamp
             });
-            if timing {
-                eprintln!("[semble_rs timing] incremental_candidate={}", stale.is_some());
-            }
             if let Some(mut stale_payload) = stale {
                 let refresh_started = Instant::now();
                 let diff = create::diff_file_stamps(&stale_payload.files, new_stamp);
@@ -172,11 +182,11 @@ impl SembleIndex {
                 eprintln!("[semble_rs timing] graph_rebuild={}ms", graph_started.elapsed().as_millis());
             }
             let expansion = std::mem::take(&mut payload.cjk_expansion);
-            Some((payload.chunks, semantic_index, graph, loaded_bm25, expansion))
+            Some((payload.chunks, semantic_index, graph, loaded_bm25, expansion, payload.files.clone()))
         });
 
-        let (bm25_index, semantic_index, chunks, graph, cjk_expansion) =
-            if let Some((chunks, semantic_index, graph, loaded_bm25, expansion)) = cached {
+        let (bm25_index, semantic_index, chunks, graph, cjk_expansion, stamp_files) =
+            if let Some((chunks, semantic_index, graph, loaded_bm25, expansion, stamp_files)) = cached {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=1");
                 }
@@ -203,7 +213,7 @@ impl SembleIndex {
                         index
                     }
                 };
-                (bm25_index, semantic_index, chunks, graph, expansion)
+                (bm25_index, semantic_index, chunks, graph, expansion, stamp_files)
             } else {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=0");
@@ -216,7 +226,7 @@ impl SembleIndex {
                     content_scope,
                     &path,
                 )?;
-                if let Some(files) = stamp {
+                if let Some(files) = stamp.clone() {
                     // Sidecar first: a JSON cache must never point at a
                     // missing or truncated embedding file. Raw embeddings are
                     // stored so a cache hit normalizes exactly once, matching
@@ -231,9 +241,11 @@ impl SembleIndex {
                     )
                     .is_ok()
                     {
+                        cache::write_meta(&cache_path, &path.display().to_string());
                         let payload = cache::CachedIndex {
                             version: cache::CACHE_VERSION,
                             model_id: encoder.model_id().to_string(),
+                            root_path: path.display().to_string(),
                             content_scope: content_scope_tag(content_scope).to_string(),
                             files,
                             chunks: chunks.clone(),
@@ -246,7 +258,7 @@ impl SembleIndex {
                     }
                 }
                 let semantic_index = SemanticIndex::new(raw_embeddings);
-                (bm25_index, semantic_index, chunks, graph, mined_cjk)
+                (bm25_index, semantic_index, chunks, graph, mined_cjk, stamp.clone().unwrap_or_default())
             };
 
         let file_sizes = compute_file_sizes(&path, &chunks);
@@ -265,6 +277,7 @@ impl SembleIndex {
             semantic_index,
             chunks,
             root: Some(path),
+            file_stamps: stamp_files,
             file_sizes,
             file_mapping,
             language_mapping,
@@ -339,6 +352,7 @@ impl SembleIndex {
             semantic_index,
             chunks,
             root: None,
+            file_stamps: Vec::new(),
             file_sizes,
             file_mapping,
             language_mapping,
@@ -415,6 +429,110 @@ impl SembleIndex {
     /// mention it. "Where is this defined" is a fact about the code, not a
     /// matter of degree - matches come back scored 1.0 in source order,
     /// mirroring upstream semble's `navigate`.
+    /// Incremental refresh for agent sessions: re-index only files whose
+    /// size or mtime changed since this index was built, keeping chunks and
+    /// embedding rows for everything untouched. Persists the refreshed state
+    /// so subsequent processes hit it directly. Returns the number of files
+    /// re-processed (0 when nothing changed). Requires a local root.
+    pub fn refresh_incremental(&mut self) -> anyhow::Result<usize> {
+        let Some(root) = self.root.clone() else {
+            anyhow::bail!("incremental refresh requires a local repository path");
+        };
+        if self.file_stamps.is_empty() {
+            anyhow::bail!("no stamps captured at index time; refresh unavailable");
+        }
+        let new_stamp =
+            crate::index::cache::source_stamp(&root, None, None, crate::file_walker::ContentScope::Code)
+                .ok_or_else(|| anyhow::anyhow!("failed to capture file stamps"))?;
+        let diff =
+            crate::index::create::diff_file_stamps(&self.file_stamps, &new_stamp);
+        let changed = diff.removed.len() + diff.modified.len() + diff.added.len();
+        if changed == 0 {
+            return Ok(0);
+        }
+
+        // Build a throwaway payload view from live state, run the shared
+        // patcher, then adopt its outputs.
+        let dim = self.semantic_index.rows().ncols();
+        let mut scratch = crate::index::cache::CachedIndex {
+            version: crate::index::cache::CACHE_VERSION,
+            model_id: self.encoder.model_id().to_string(),
+            root_path: root.display().to_string(),
+            content_scope: "code".to_string(),
+            files: std::mem::take(&mut self.file_stamps),
+            chunks: std::mem::take(&mut self.chunks),
+            embedding_count: self.semantic_index.rows().len() * dim,
+            embedding_dim: dim,
+            cjk_expansion: std::mem::take(&mut self.cjk_expansion),
+            graph: std::mem::take(&mut self.graph),
+        };
+        let cache_dir = ::dirs::cache_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("semble_rs");
+        let temp_cache = cache_dir.join("index-refresh-tmp.json");
+        let outcome = crate::index::create::apply_incremental_refresh(
+            &root,
+            &root,
+            &temp_cache,
+            &mut scratch,
+            &new_stamp,
+            &diff,
+            &self.encoder,
+            false,
+        )?;
+
+        // Adopt the refreshed state and persist it so later CLI invocations
+        // hit the refreshed cache directly.
+        let crate::index::create::RefreshSidecars {
+            flat_embeddings: flat_for_persist,
+            bm25_docs,
+            ..
+        } = outcome;
+        self.file_stamps = scratch.files;
+        self.chunks = scratch.chunks;
+        self.cjk_expansion = scratch.cjk_expansion;
+        self.graph = scratch.graph;
+        self.graph.rebuild_reverse_index();
+        let bm25_index = crate::bm25::Bm25Index::new(&bm25_docs);
+        self.bm25_index = bm25_index;
+        let semantic = SemanticIndex::from_flat(flat_for_persist.clone(), dim)
+            .map_err(|e| anyhow::anyhow!("refresh produced bad embeddings: {e}"))?;
+        self.semantic_index = semantic;
+
+        // Persist the refreshed payload + sidecars under the real cache key.
+        let model_id = self.encoder.model_id().to_string();
+        let scope_tag = "code";
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::{Hash, Hasher};
+        root.to_string_lossy().hash(&mut hasher);
+        model_id.hash(&mut hasher);
+        scope_tag.hash(&mut hasher);
+        let real_path = cache_dir.join(format!("index-{:016x}.json", hasher.finish()));
+        let payload = crate::index::cache::CachedIndex {
+            version: crate::index::cache::CACHE_VERSION,
+            model_id,
+            root_path: root.display().to_string(),
+            content_scope: scope_tag.to_string(),
+            files: new_stamp,
+            chunks: self.chunks.clone(),
+            embedding_count: self.semantic_index.rows().len() * dim,
+            embedding_dim: dim,
+            cjk_expansion: self.cjk_expansion.clone(),
+            graph: self.graph.clone(),
+        };
+        cache::write_meta(&real_path, &root.display().to_string());
+        cache::save(&real_path, &payload);
+        let _ = cache::save_embeddings_raw_flat(
+            &cache::embeddings_sidecar_path(&real_path),
+            &flat_for_persist,
+        );
+        let rebuilt = crate::index::create::build_bm25_documents(&self.chunks).0;
+        let persist_index = crate::bm25::Bm25Index::new(&rebuilt);
+        let _ = persist_index.save_binary(&cache::bm25_sidecar_path(&real_path));
+
+        Ok(changed)
+    }
+
     pub fn navigate(
         &self,
         symbol: &str,

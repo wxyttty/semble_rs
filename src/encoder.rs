@@ -83,6 +83,13 @@ impl SemanticIndex {
         Self::from_flat(flat, dim)
     }
 
+    /// Read-only view of the stored rows (normalized). Incremental refresh
+    /// copies these verbatim for unchanged chunks - re-normalizing a unit
+    /// vector is an identity operation, so copied rows match a fresh build.
+    pub fn rows(&self) -> ndarray::ArrayView2<'_, f32> {
+        self.embeddings.view()
+    }
+
     pub fn from_flat(values: Vec<f32>, dim: usize) -> anyhow::Result<Self> {
         if dim == 0 {
             return Ok(Self {

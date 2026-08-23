@@ -772,3 +772,27 @@ Verdict on Chinese support: query expansion works well enough that Chinese
 queries are now viable; guiding agents to English remains good practice but
 is no longer required. Multilingual embedding models were ruled out by user
 testing (not code-specialized).
+
+Update 2026-08-23 (follow-up agent, part 15): startup validation, lazy orphan
+cleanup, and in-session refresh.
+
+1. `validate_root` (utils.rs) fails fast on nonexistent paths, non-directories,
+   filesystem roots, and the home directory (SEMBLE_ALLOW_HOME=1 overrides).
+   Wired into build_index_scoped and MCP index(); runs before the encoder is
+   paid for.
+2. Lazy orphan cleanup: every cache entry now writes a tiny .meta.json
+   sidecar carrying its repository root (CACHE_VERSION 8, payload also gains
+   root_path). from_path sweeps at most once per 6 hours; entries whose root
+   no longer exists are deleted with all sidecars. Verified: seeded orphan
+   removed on next invocation, live entries untouched. Legacy entries without
+   meta age out on version bumps instead of being guessed at.
+3. In-session refresh: SembleIndex keeps file_stamps and exposes
+   `refresh_incremental()` - re-parses only files whose size/mtime changed,
+   copies embedding rows for untouched files, rebuilds BM25/graph, persists
+   under the real cache key, and adopts the new state in-process. Exposed as
+   hidden CLI `semble_rs refresh <path>` for agents. Idempotent by design:
+   because from_path already applies disk-level incremental refresh before
+   building, a second refresh reports "already up to date" - both layers
+   share one patcher (apply_incremental_refresh). Verified end-to-end:
+   edit -> refresh/navigate sees new symbols immediately, regression121
+   bit-identical, 152 unit tests pass.
