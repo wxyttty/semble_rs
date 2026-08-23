@@ -742,3 +742,33 @@ path/intent heuristic weights tuned on SWE-bench dev (e.g. A03: a constant
 file loses to files named *gateway* on a gateway-close-code question).
 Action item for generalization: re-tune the path/intent weight family with
 openclaw-en and jcfx as held-out generalization gates, not just SWE dev702.
+
+Update 2026-08-23 (follow-up agent, part 14): corpus-mined CJK query
+expansion - the query-side half of the CJK fix, and the highest-leverage
+retrieval change of this round. `build_cjk_expansion` (create.rs) mines a
+CJK-bigram -> Latin-token co-occurrence table from indexed chunks at build
+time: Chinese business terms live in comments next to the identifiers that
+implement them, so the corpus is its own translation dictionary. Stored in
+the cache payload (CACHE_VERSION 7); per bigram only top-5 partners survive,
+bigrams present in >10% of files and partners living in >20% are dropped as
+generic vocabulary. At query time `expand_cjk_query` appends each matched
+bigram's strongest partner identifiers to the query text, so BM25, semantic
+and path scoring all see them.
+
+Measured on jcfx-zh (50 queries): 22.3% -> 37.7% (+15.4pt); A-class symbol-
+localization queries went 0/30-ish to near-parity with English (A02 1->6).
+openclaw-en/jcfx-en unchanged (English queries never touch the table);
+regression121 bit-identical.
+
+Also landed this round: path/intent heuristic scale 0.5 gated on long issue
+queries only (focused view). A global 0.5 scale was measured and rejected:
+regression121 hit1 dropped 0.9008 -> 0.8347 because short/symbol queries are
+the primary consumers of path heuristics. Gated version: regression121
+bit-identical, openclaw-en 47.3 -> 48.0%. Sweep data: openclaw-en peaked at
+52.8% with an ungated 0.5 - a query-type-aware split (identifier-density
+based) is the recorded follow-up if more is needed.
+
+Verdict on Chinese support: query expansion works well enough that Chinese
+queries are now viable; guiding agents to English remains good practice but
+is no longer required. Multilingual embedding models were ruled out by user
+testing (not code-specialized).

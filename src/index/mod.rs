@@ -38,6 +38,7 @@ pub struct SembleIndex {
     file_sizes: HashMap<String, usize>,
     file_mapping: HashMap<String, Vec<usize>>,
     language_mapping: HashMap<String, Vec<usize>>,
+    cjk_expansion: Vec<(String, Vec<String>)>,
     graph: DependencyGraph,
 }
 
@@ -129,7 +130,7 @@ impl SembleIndex {
         }
         let cached = stamp.as_ref().and_then(|stamp| {
             let load_started = Instant::now();
-            let payload = cache::load(&cache_path)?;
+            let mut payload = cache::load(&cache_path)?;
             if timing {
                 eprintln!("[semble_rs timing] cache_json_parse={}ms", load_started.elapsed().as_millis());
             }
@@ -170,11 +171,12 @@ impl SembleIndex {
             if timing {
                 eprintln!("[semble_rs timing] graph_rebuild={}ms", graph_started.elapsed().as_millis());
             }
-            Some((payload.chunks, semantic_index, graph, loaded_bm25))
+            let expansion = std::mem::take(&mut payload.cjk_expansion);
+            Some((payload.chunks, semantic_index, graph, loaded_bm25, expansion))
         });
 
-        let (bm25_index, semantic_index, chunks, graph) =
-            if let Some((chunks, semantic_index, graph, loaded_bm25)) = cached {
+        let (bm25_index, semantic_index, chunks, graph, cjk_expansion) =
+            if let Some((chunks, semantic_index, graph, loaded_bm25, expansion)) = cached {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=1");
                 }
@@ -201,12 +203,12 @@ impl SembleIndex {
                         index
                     }
                 };
-                (bm25_index, semantic_index, chunks, graph)
+                (bm25_index, semantic_index, chunks, graph, expansion)
             } else {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=0");
                 }
-                let (bm25_index, raw_embeddings, chunks, graph) = create_index_from_path(
+                let (bm25_index, raw_embeddings, chunks, graph, mined_cjk) = create_index_from_path(
                     &path,
                     &encoder,
                     extensions,
@@ -237,13 +239,14 @@ impl SembleIndex {
                             chunks: chunks.clone(),
                             embedding_count: count,
                             embedding_dim: dim,
+                            cjk_expansion: mined_cjk.clone(),
                             graph: graph.clone(),
                         };
                         let _ = cache::save(&cache_path, &payload);
                     }
                 }
                 let semantic_index = SemanticIndex::new(raw_embeddings);
-                (bm25_index, semantic_index, chunks, graph)
+                (bm25_index, semantic_index, chunks, graph, mined_cjk)
             };
 
         let file_sizes = compute_file_sizes(&path, &chunks);
@@ -266,6 +269,7 @@ impl SembleIndex {
             file_mapping,
             language_mapping,
             graph,
+            cjk_expansion,
         })
     }
 
@@ -316,7 +320,7 @@ impl SembleIndex {
             &resolved,
         );
 
-        let (bm25_index, raw_embeddings, chunks, graph) = match result {
+        let (bm25_index, raw_embeddings, chunks, graph, cjk_expansion) = match result {
             Ok(r) => r,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -339,9 +343,42 @@ impl SembleIndex {
             file_mapping,
             language_mapping,
             graph,
+            cjk_expansion,
         })
     }
 
+
+    /// Expand a CJK query with Latin code tokens mined from the corpus:
+    /// each query bigram that appears in the co-occurrence table contributes
+    /// its strongest partner identifiers, appended to the query text so every
+    /// downstream channel (BM25, semantic, path scoring) sees them.
+    fn expand_cjk_query(&self, query: &str) -> String {
+        if self.cjk_expansion.is_empty() || !query.chars().any(crate::tokens::is_cjk_char) {
+            return query.to_string();
+        }
+        let lookup: std::collections::HashMap<&str, &[String]> = self
+            .cjk_expansion
+            .iter()
+            .map(|(bg, partners)| (bg.as_str(), partners.as_slice()))
+            .collect();
+        let mut extra: Vec<String> = Vec::new();
+        for bg in crate::tokens::cjk_bigrams_of(query) {
+            if let Some(partners) = lookup.get(bg.as_str()) {
+                for p in partners.iter().take(2) {
+                    if !extra.contains(p) {
+                        extra.push(p.clone());
+                    }
+                }
+            }
+            if extra.len() >= 6 {
+                break;
+            }
+        }
+        if extra.is_empty() {
+            return query.to_string();
+        }
+        format!("{query} {}", extra.join(" "))
+    }
     pub fn search(
         &self,
         query: &str,
@@ -353,12 +390,13 @@ impl SembleIndex {
         if self.chunks.is_empty() || query.trim().is_empty() {
             return Vec::new();
         }
+        let query = self.expand_cjk_query(query);
 
         let selector = self.get_selector(filter_languages, filter_paths);
         let selector_ref = selector.as_deref();
 
         let results = search_hybrid(
-            query,
+            &query,
             &self.encoder,
             &self.semantic_index,
             &self.bm25_index,

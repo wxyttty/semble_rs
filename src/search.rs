@@ -879,22 +879,35 @@ pub fn search_hybrid(
             } else {
                 0.0
             };
+            // Path/intent heuristics are priors, not evidence. On long issue
+            // queries they were measured to overfit SWE-tuned weights: literal
+            // filename matches outcompeted targets on non-SWE repos, so the
+            // family is scaled down there (0.5 picked by held-out sweep:
+            // openclaw-en 47.3->52.8%, jcfx-en 41.3->43.7%; 0.25 regresses).
+            // Short/symbol queries keep full strength - they are the primary
+            // signal source for bare identifier lookups.
+            let long_query = focused_view.is_some();
+            let heuristic_scale = std::env::var("SEMBLE_HEURISTIC_SCALE")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(if long_query { 0.5 } else { 1.0 });
             (
                 idx,
                 evidence
-                    + path_weight * path_score
-                    + API_INTENT_PATH_WEIGHT * api_path_score
-                    + IDENTIFIER_PATH_WEIGHT * identifier_score
-                    + LANGUAGE_PATH_WEIGHT * language_score
-                    + FILENAME_PATH_WEIGHT * filename_score
-                    + ACTION_FILENAME_PATH_WEIGHT * action_filename_score
-                    + MODULE_OVERVIEW_PATH_WEIGHT * module_overview_score
-                    + DEFAULT_TRANSFORM_PATH_WEIGHT * default_transform_score
-                    + FOCUSED_INTENT_PATH_WEIGHT * focused_intent_score
-                    + ISSUE_PATH_WEIGHT * issue_path_score
-                    + demo_penalty
-                    + VERSION_PATH_WEIGHT * version_score
-                    + VERSION_VARIANT_PATH_WEIGHT * variant_score,
+                    + heuristic_scale
+                        * (path_weight * path_score
+                            + API_INTENT_PATH_WEIGHT * api_path_score
+                            + IDENTIFIER_PATH_WEIGHT * identifier_score
+                            + LANGUAGE_PATH_WEIGHT * language_score
+                            + FILENAME_PATH_WEIGHT * filename_score
+                            + ACTION_FILENAME_PATH_WEIGHT * action_filename_score
+                            + MODULE_OVERVIEW_PATH_WEIGHT * module_overview_score
+                            + DEFAULT_TRANSFORM_PATH_WEIGHT * default_transform_score
+                            + FOCUSED_INTENT_PATH_WEIGHT * focused_intent_score
+                            + ISSUE_PATH_WEIGHT * issue_path_score
+                            + demo_penalty
+                            + VERSION_PATH_WEIGHT * version_score
+                            + VERSION_VARIANT_PATH_WEIGHT * variant_score),
             )
         })
         .collect();

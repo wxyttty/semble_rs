@@ -16,8 +16,9 @@ use crate::types::Chunk;
 // instead of re-tokenizing every chunk (was ~450ms on django-sized repos).
 // v5: CJK runs indexed as overlapping bigrams; bump rebuilds BM25 sidecars
 // whose postings were built from whole-run tokens.
-// v6: Chunk carries calls/bases read off the syntax tree (navigate API).
-pub(crate) const CACHE_VERSION: u32 = 6;
+// v7: cjk_expansion co-occurrence table mined from the corpus; bump forces
+// a rebuild so the table exists for queries.
+pub(crate) const CACHE_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -37,6 +38,10 @@ pub(crate) struct CachedIndex {
     pub embedding_count: usize,
     pub embedding_dim: usize,
     pub graph: DependencyGraph,
+    /// Corpus-mined mapping: CJK bigram -> Latin code tokens seen in the same
+    /// chunk, strongest first. Empty for repositories without CJK comments.
+    #[serde(default)]
+    pub cjk_expansion: Vec<(String, Vec<String>)>,
 }
 
 fn modified_nanos(path: &Path) -> Option<u128> {

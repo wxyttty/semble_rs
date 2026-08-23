@@ -382,6 +382,87 @@ pub(crate) fn apply_incremental_refresh(
     })
 }
 
+/// Mine a CJK-bigram -> Latin-token co-occurrence table from the indexed
+/// chunks. Chinese business terms live in comments next to the identifiers
+/// that implement them, so the corpus is its own translation dictionary -
+/// no external model required. Per bigram only the strongest Latin partners
+/// are kept; bigrams spread across the repo and partners living in most
+/// files are dropped as generic vocabulary.
+pub(crate) fn build_cjk_expansion(
+    chunks: &[Chunk],
+    max_partners: usize,
+    min_count: usize,
+) -> Vec<(String, Vec<String>)> {
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct Cell {
+        counts: HashMap<String, usize>,
+        files: usize,
+    }
+
+    let mut cells: HashMap<String, Cell> = HashMap::new();
+    let mut latin_files: HashMap<String, usize> = HashMap::new();
+
+    for chunk in chunks {
+        let bigrams = crate::tokens::cjk_bigrams_of(&chunk.content);
+        if bigrams.is_empty() {
+            continue;
+        }
+        let mut seen_bigrams: HashSet<String> = HashSet::new();
+        let mut local_latin: HashSet<String> = HashSet::new();
+        for name in chunk.symbols.iter().chain(chunk.calls.iter()) {
+            for part in crate::tokens::split_identifier(name) {
+                if part.chars().count() >= 3 {
+                    local_latin.insert(part);
+                }
+            }
+        }
+        for token in tokenize(&chunk.content) {
+            if token.is_ascii() && token.chars().count() >= 3 {
+                local_latin.insert(token);
+            }
+        }
+        for bg in &bigrams {
+            if !seen_bigrams.insert(bg.clone()) {
+                continue;
+            }
+            let cell = cells.entry(bg.clone()).or_default();
+            cell.files += 1;
+            for latin in &local_latin {
+                *cell.counts.entry(latin.clone()).or_default() += 1;
+            }
+        }
+        for latin in &local_latin {
+            *latin_files.entry(latin.clone()).or_default() += 1;
+        }
+    }
+
+    let total_files = chunks.len().max(1);
+    let mut table: Vec<(String, Vec<String>)> = Vec::new();
+    for (bigram, cell) in cells {
+        if cell.files * 10 > total_files {
+            continue;
+        }
+        let mut ranked: Vec<(usize, &String)> = cell
+            .counts
+            .iter()
+            .filter(|(latin, count)| {
+                **count >= min_count
+                    && latin_files.get(*latin).copied().unwrap_or(0) * 5 <= total_files
+            })
+            .map(|(latin, count)| (*count, latin))
+            .collect();
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        ranked.truncate(max_partners);
+        if !ranked.is_empty() {
+            table.push((bigram, ranked.into_iter().map(|(_, l)| l.clone()).collect()));
+        }
+    }
+    table.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    table
+}
+
 pub fn create_index_from_path(
     path: &Path,
     encoder: &StaticEncoder,
@@ -389,7 +470,7 @@ pub fn create_index_from_path(
     ignore: Option<&HashSet<String>>,
     content_scope: crate::file_walker::ContentScope,
     display_root: &Path,
-) -> Result<(Bm25Index, ndarray::Array2<f32>, Vec<Chunk>, DependencyGraph)> {
+) -> Result<(Bm25Index, ndarray::Array2<f32>, Vec<Chunk>, DependencyGraph, Vec<(String, Vec<String>)>)> {
     let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
     let started = Instant::now();
     let exts = filter_extensions_scoped(extensions, content_scope);
@@ -547,5 +628,8 @@ pub fn create_index_from_path(
             new_started.elapsed().as_millis()
         );
     }
-    Ok((bm25_index, raw_embeddings, chunks, graph))
+
+    // Corpus-mined CJK translation table; empty for repos without CJK text.
+    let cjk_expansion = build_cjk_expansion(&chunks, 5, 2);
+    Ok((bm25_index, raw_embeddings, chunks, graph, cjk_expansion))
 }

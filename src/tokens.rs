@@ -2,6 +2,8 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 static TOKEN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\p{L}_][\p{L}\p{N}_]*").unwrap());
+static CJK_RUN_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[\u{3400}-\u{9FFF}\u{F900}-\u{FAFF}\u{3040}-\u{30FF}\u{AC00}-\u{D7AF}]+").unwrap());
 const CJK_QUERY_ALIAS_DATA: &str = include_str!("../assets/query_aliases.tsv");
 
 // Focused-view extraction only activates on issue-length queries that carry
@@ -134,7 +136,7 @@ pub fn extract_anchor_terms(query: &str) -> Vec<String> {
     terms
 }
 
-fn is_cjk_char(ch: char) -> bool {
+pub fn is_cjk_char(ch: char) -> bool {
     matches!(
         ch,
         '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
@@ -189,6 +191,24 @@ fn push_cjk_terms(output: &mut Vec<String>, token: &str) {
             }
         }
     }
+}
+
+/// Overlapping character bigrams for each CJK run in `text` (query-side
+/// mirror of the document-side indexing done by `push_cjk_terms`).
+pub fn cjk_bigrams_of(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for run in CJK_RUN_RE.find_iter(text) {
+        let chars: Vec<char> = run.as_str().chars().collect();
+        if chars.len() == 1 {
+            out.push(run.as_str().to_string());
+        } else {
+            for i in 0..chars.len() - 1 {
+                let bg: String = chars[i..i + 2].iter().collect();
+                out.push(bg);
+            }
+        }
+    }
+    out
 }
 
 fn push_script_runs(output: &mut Vec<String>, token: &str) {
