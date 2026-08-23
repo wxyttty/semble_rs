@@ -256,6 +256,163 @@ fn chunk_lines(text: &str, desired_length: usize) -> Vec<ChunkBoundary> {
 /// Node kinds that introduce a searchable name, per language. Ported from
 /// upstream semble's `_DEFINITION_NODES`: parameters, fields and enum members
 /// are deliberately absent because nobody searches for a file by them.
+/// Node kinds that invoke something (upstream semble `_CALL_NODES`).
+fn call_node_kinds(language: &str) -> &'static [&'static str] {
+    match language {
+        "rust" => &["call_expression", "macro_invocation"],
+        "typescript" | "javascript" | "tsx" => &["call_expression", "new_expression"],
+        "python" => &["call"],
+        "java" => &["method_invocation", "object_creation_expression"],
+        _ => &[],
+    }
+}
+
+/// Node kinds carrying what a declaration derives from (`_HERITAGE_NODES`).
+fn heritage_node_kinds(language: &str) -> &'static [&'static str] {
+    match language {
+        "rust" => &["impl_item", "trait_item"],
+        "typescript" | "javascript" | "tsx" => &["class_heritage", "extends_type_clause"],
+        "python" => &["argument_list"],
+        "java" => &["superclass", "super_interfaces", "extends_interfaces"],
+        _ => &[],
+    }
+}
+
+/// Name a call node refers to: first named field among the usual suspects,
+/// descended to its deepest identifier (`self.check()` names `check`).
+fn reference_name<'a>(node: tree_sitter::Node<'a>, source: &'a [u8]) -> Option<&'a str> {
+    const FIELDS: &[&str] = &["name", "function", "constructor", "macro"];
+    for field in FIELDS {
+        if let Some(child) = node.child_by_field_name(field) {
+            if let Some(leaf) = deepest_identifier(child) {
+                if let Ok(name) = std::str::from_utf8(&source[leaf.start_byte()..leaf.end_byte()]) {
+                    let name = name.trim();
+                    if !name.is_empty() {
+                        return Some(name);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Deepest identifier-kind descendant of `node`.
+fn deepest_identifier<'a>(node: tree_sitter::Node<'a>) -> Option<tree_sitter::Node<'a>> {
+    if node.child_count() == 0 {
+        return if node.kind().contains("identifier") {
+            Some(node)
+        } else {
+            None
+        };
+    }
+    let mut cursor = node.walk();
+    let mut result = None;
+    for child in node.children(&mut cursor) {
+        if let Some(found) = deepest_identifier(child) {
+            result = Some(found);
+        }
+    }
+    result
+}
+
+fn collect_identifier_leaves(
+    node: tree_sitter::Node,
+    source: &[u8],
+    out: &mut Vec<(String, usize)>,
+    line: usize,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    if node.child_count() == 0 {
+        // Only identifier kinds; keywords and punctuation are other kinds.
+        if !node.kind().contains("identifier") && node.kind() != "type_identifier" {
+            return;
+        }
+        if let Ok(name) = std::str::from_utf8(&source[node.start_byte()..node.end_byte()]) {
+            let name = name.trim();
+            if !name.is_empty() && seen.insert(name.to_string()) {
+                out.push((name.to_string(), line));
+            }
+        }
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_identifier_leaves(child, source, out, line, seen);
+    }
+}
+
+/// Collect `((name, line) calls, (name, line) bases)` in source order from an
+/// already-parsed tree. Lines let the assembler place each item on the chunk
+/// that actually covers it.
+pub fn collect_calls_and_bases(
+    root: &tree_sitter::Node,
+    language: &str,
+    source: &[u8],
+) -> (Vec<(String, usize)>, Vec<(String, usize)>) {
+    let call_kinds = call_node_kinds(language);
+    let heritage_kinds = heritage_node_kinds(language);
+    let mut calls: Vec<(String, usize)> = Vec::new();
+    let mut bases: Vec<(String, usize)> = Vec::new();
+    let mut seen_call = std::collections::HashSet::new();
+    let mut seen_base = std::collections::HashSet::new();
+    let mut cursor = root.walk();
+    'walk: loop {
+        let node = cursor.node();
+        let kind = node.kind();
+        let line = node.start_position().row + 1;
+        if call_kinds.contains(&kind) {
+            if let Some(name) = reference_name(node, source) {
+                if seen_call.insert(name.to_string()) {
+                    calls.push((name.to_string(), line));
+                }
+            }
+        } else if heritage_kinds.contains(&kind) {
+            // Rust states the relation on the impl block itself, via two
+            // dedicated fields; other languages use bare type-list clauses
+            // where every identifier leaf is a base.
+            if kind == "impl_item" {
+                for field in ["trait", "type"] {
+                    if let Some(child) = node.child_by_field_name(field) {
+                        if let Some(leaf) = deepest_identifier(child) {
+                            if let Ok(name) =
+                                std::str::from_utf8(&source[leaf.start_byte()..leaf.end_byte()])
+                            {
+                                let name = name.trim();
+                                if !name.is_empty()
+                                    && seen_base.insert(name.to_string())
+                                {
+                                    bases.push((name.to_string(), line));
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                let mut inner = node.walk();
+                let children: Vec<_> = node.children(&mut inner).collect();
+                let mut local_bases: Vec<(String, usize)> = Vec::new();
+                for child in children {
+                    collect_identifier_leaves(child, source, &mut local_bases, line, &mut seen_base);
+                }
+                bases.extend(local_bases);
+            }
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    (calls, bases)
+}
+
 pub fn definition_node_kinds(language: &str) -> &'static [&'static str] {
     match language {
         "python" => &["class_definition", "function_definition"],
@@ -357,7 +514,7 @@ fn build_line_fallback_chunks(source: &str, file_path: &str, language: Option<&s
         chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS),
         Vec::new(),
     );
-    assemble_chunks(source, file_path, language, &boundaries, &declared)
+    assemble_chunks(source, file_path, language, &boundaries, &declared, &[], &[])
 }
 
 pub fn chunk_from_tree_root(
@@ -368,6 +525,7 @@ pub fn chunk_from_tree_root(
     lang: &str,
 ) -> Vec<Chunk> {
     let definitions = collect_definitions(root, lang, source.as_bytes());
+    let (calls, bases) = collect_calls_and_bases(root, lang, source.as_bytes());
     let mut def_starts: Vec<usize> = Vec::new();
     let mut cursor = root.walk();
     for child in root.children(&mut cursor) {
@@ -387,15 +545,18 @@ pub fn chunk_from_tree_root(
         }
     }
     let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
-    assemble_chunks(source, file_path, language, &merged, &definitions)
+    assemble_chunks(source, file_path, language, &merged, &definitions, &calls, &bases)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn assemble_chunks(
     source: &str,
     file_path: &str,
     language: Option<&str>,
     boundaries: &[ChunkBoundary],
     declared: &[(String, usize)],
+    calls: &[(String, usize)],
+    bases: &[(String, usize)],
 ) -> Vec<Chunk> {
 
     let mut chunks = Vec::new();
@@ -424,6 +585,23 @@ fn assemble_chunks(
                 if (start_line..=end_line).contains(line) {
                     last.symbols.push(name.clone());
                     last.symbol_lines.push(*line);
+                }
+            }
+        }
+        // Calls and bases ride on whichever chunk covers their line.
+        if !calls.is_empty() {
+            let last = chunks.last_mut().expect("chunk was just pushed");
+            for (name, line) in calls {
+                if (start_line..=end_line).contains(line) {
+                    last.calls.push(name.clone());
+                }
+            }
+        }
+        if !bases.is_empty() {
+            let last = chunks.last_mut().expect("chunk was just pushed");
+            for (name, line) in bases {
+                if (start_line..=end_line).contains(line) {
+                    last.bases.push(name.clone());
                 }
             }
         }

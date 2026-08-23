@@ -171,9 +171,23 @@ pub fn is_architecture_query(query: &str) -> bool {
         .any(|marker| query.contains(marker))
 }
 
+/// CJK runs carry no word boundaries, so a whole-run token almost never
+/// equals a query's whole-run token. Overlapping character bigrams make any
+/// shared substring meet (upstream semble `_cjk_bigrams`); unigrams are
+/// deliberately skipped because single characters match nearly every
+/// document and drown the signal. A lone character is still emitted so
+/// short names stay findable.
 fn push_cjk_terms(output: &mut Vec<String>, token: &str) {
-    if !token.is_empty() {
-        output.push(token.to_string());
+    let chars: Vec<char> = token.chars().collect();
+    match chars.len() {
+        0 => {}
+        1 => output.push(token.to_string()),
+        _ => {
+            for i in 0..chars.len() - 1 {
+                let bigram: String = chars[i..i + 2].iter().collect();
+                output.push(bigram);
+            }
+        }
     }
 }
 
@@ -385,9 +399,12 @@ mod tests {
 
     #[test]
     fn test_tokenize_chinese_splits_mixed_scripts() {
+        // CJK runs index as overlapping bigrams: "如何校验" -> 如何/何校/校验.
         let tokens = tokenize("cache\u{5982}\u{4f55}\u{6821}\u{9a8c}changed");
         assert!(tokens.contains(&"cache".to_string()));
-        assert!(tokens.contains(&"\u{5982}\u{4f55}\u{6821}\u{9a8c}".to_string()));
+        assert!(tokens.contains(&"\u{5982}\u{4f55}".to_string()));
+        assert!(tokens.contains(&"\u{6821}\u{9a8c}".to_string()));
+        assert!(!tokens.contains(&"\u{5982}\u{4f55}\u{6821}\u{9a8c}".to_string()));
         assert!(tokens.contains(&"changed".to_string()));
     }
 

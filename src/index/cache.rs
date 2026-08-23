@@ -14,7 +14,10 @@ use crate::types::Chunk;
 
 // v4: BM25 postings persisted to a binary sidecar; warm starts load it
 // instead of re-tokenizing every chunk (was ~450ms on django-sized repos).
-pub(crate) const CACHE_VERSION: u32 = 4;
+// v5: CJK runs indexed as overlapping bigrams; bump rebuilds BM25 sidecars
+// whose postings were built from whole-run tokens.
+// v6: Chunk carries calls/bases read off the syntax tree (navigate API).
+pub(crate) const CACHE_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {

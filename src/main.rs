@@ -29,6 +29,26 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Resolve an exact symbol to its definition / callers / implementations
+    Navigate {
+        /// Exact symbol name (case-sensitive)
+        symbol: String,
+        /// Relation to resolve: definition | references | callers | implementations | tests
+        #[arg(long = "relation", default_value = "definition")]
+        relation: String,
+        /// Local path (default: current directory)
+        #[arg(default_value = ".")]
+        path: String,
+        /// Number of results
+        #[arg(short = 'k', long = "top-k", default_value = "20")]
+        top_k: usize,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+        /// Embedding model override (navigate itself is syntax-only)
+        #[arg(long)]
+        model: Option<String>,
+    },
     /// Search a codebase with keyword/symbol query
     Search {
         /// Keyword, symbol, or function name to search for
@@ -522,6 +542,37 @@ fn main() {
                 );
             } else {
                 print_plan(&report);
+            }
+        }
+        Commands::Navigate {
+            symbol,
+            relation,
+            path,
+            top_k,
+            json,
+            model: _,
+        } => {
+            let index = build_index_scoped(&path, resolve_scope(&None, false), None);
+            let results = index.navigate(&symbol, &relation, top_k, None);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string())
+                );
+            } else {
+                for r in &results {
+                    let c = &r.chunk;
+                    let rel = match relation.as_str() {
+                        "callers" => "calls",
+                        "implementations" => "implements",
+                        "tests" => "tests",
+                        _ => "defines",
+                    };
+                    println!("{}:{}-{} [{}] {}", c.file_path, c.start_line, c.end_line, rel, symbol);
+                }
+                if results.is_empty() {
+                    println!("No matches for {symbol:?} ({relation}).");
+                }
             }
         }
         Commands::Search {

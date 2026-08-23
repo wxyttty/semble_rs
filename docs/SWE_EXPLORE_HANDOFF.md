@@ -687,3 +687,32 @@ Cross-eval summary (semble_rs CLI, official scoring):
   queries that do not carry Latin identifiers lose their lexical channel.
   Weakest categories across evals: architecture/config/detail-slices;
   strongest: protocol contracts, barrel resolution, multi-platform.
+
+Update 2026-08-23 (follow-up agent, part 11): syntax-tree navigation and the
+CJK lexical channel.
+
+1. CJK bigrams in BM25 (tokens.rs `push_cjk_terms`, CACHE_VERSION 6):
+   whole-run CJK tokens almost never equal a query's whole run; overlapping
+   bigrams make any shared substring meet (upstream `_cjk_bigrams` semantics,
+   unigrams deliberately skipped). regression121 bit-identical (no CJK in
+   those queries/repos). jcfx-zh: 21.0% -> 22.3% - real but small, because
+   the deeper limit is the English-only embedding model, not tokenization.
+2. calls/bases extraction (chunking.rs `collect_calls_and_bases`, aligned
+   with upstream `_CALL_NODES`/`_HERITAGE_NODES`; rust impl_item reads its
+   trait/type fields instead of walking the whole block). Stored per chunk;
+   method-call receivers are descended to their deepest identifier
+   (`self.check()` -> `check`).
+3. navigate API (`SembleIndex::navigate` + CLI `semble_rs navigate <symbol>
+   --relation definition|references|callers|implementations|tests` + MCP
+   tool): exact-name resolution scored 1.0 in source order. definition uses
+   the declaration set, callers/implementations use calls/bases, references
+   is whole-word minus definitions, tests intersects with test paths.
+4. MCP prewarm retained from the same round.
+
+Known follow-ups (not started): incremental disk-cache refresh for
+edit-heavy agent sessions (design sketched: reuse embeddings for unchanged
+chunks keyed by file_path+start_line+content, re-encode only the rest);
+multilingual model evaluation blocked by HF auth in this environment
+(`--model minishlab/potion-base-multilingual` is the one-line experiment);
+jcfx-zh A-class queries carry no Latin identifiers at all, so symbol-based
+ranking cannot fire - semantic coverage is the only lever there.

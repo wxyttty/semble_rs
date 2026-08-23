@@ -159,6 +159,13 @@ pub fn rerank_topk(
         .collect()
 }
 
+/// Whether a path names a test file or lives in a test directory; used by
+/// the navigate `tests` relation and available to other consumers.
+pub fn is_test_path(file_path: &str) -> bool {
+    let normalised = file_path.replace('\\', "/");
+    TEST_FILE_RE.is_match(&normalised) || TEST_DIR_RE.is_match(&normalised)
+}
+
 fn test_penalty_for_query(query: &str) -> f64 {
     let lower = query.trim().to_ascii_lowercase();
     let cjk_test_intent = [

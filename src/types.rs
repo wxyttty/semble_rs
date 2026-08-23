@@ -15,6 +15,12 @@ pub struct Chunk {
     /// 1-indexed declaration line for each name in `symbols`, parallel to it.
     #[serde(default)]
     pub symbol_lines: Vec<usize>,
+    /// Distinct names the chunk invokes, read off the syntax tree.
+    #[serde(default)]
+    pub calls: Vec<String>,
+    /// Types the chunk's declarations extend or implement.
+    #[serde(default)]
+    pub bases: Vec<String>,
 }
 
 impl Chunk {
@@ -33,6 +39,8 @@ impl Chunk {
             language,
             symbols: Vec::new(),
             symbol_lines: Vec::new(),
+            calls: Vec::new(),
+            bases: Vec::new(),
         }
     }
 

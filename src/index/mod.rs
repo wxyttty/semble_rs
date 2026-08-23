@@ -318,6 +318,84 @@ impl SembleIndex {
         results
     }
 
+    /// Resolve an exact name to the chunks that declare, call, implement or
+    /// mention it. "Where is this defined" is a fact about the code, not a
+    /// matter of degree - matches come back scored 1.0 in source order,
+    /// mirroring upstream semble's `navigate`.
+    pub fn navigate(
+        &self,
+        symbol: &str,
+        relation: &str,
+        top_k: usize,
+        filter_paths: Option<&[String]>,
+    ) -> Vec<crate::types::SearchResult> {
+        use crate::ranking::penalties::is_test_path;
+        let name = symbol.trim();
+        if name.is_empty() || self.chunks.is_empty() {
+            return Vec::new();
+        }
+        let whole_word = |content: &str| -> bool {
+            content.match_indices(name).any(|(pos, _)| {
+                let bytes = content.as_bytes();
+                let before_ok = pos == 0
+                    || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
+                let end = pos + name.len();
+                let after_ok = end >= bytes.len()
+                    || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+                before_ok && after_ok
+            })
+        };
+        let defining: HashSet<usize> = self
+            .chunks
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.symbols.iter().any(|s| s == name))
+            .map(|(i, _)| i)
+            .collect();
+        let in_scope = |idx: usize| -> bool {
+            match filter_paths {
+                Some(paths) => paths.iter().any(|p| {
+                    let fp = &self.chunks[idx].file_path;
+                    fp == p || fp.starts_with(&format!("{p}/"))
+                }),
+                None => true,
+            }
+        };
+        let mut matched: Vec<usize> = self
+            .chunks
+            .iter()
+            .enumerate()
+            .filter(|(idx, chunk)| {
+                if !in_scope(*idx) {
+                    return false;
+                }
+                match relation {
+                    "definition" => chunk.symbols.iter().any(|s| s == name),
+                    "callers" => chunk.calls.iter().any(|c| c == name),
+                    "implementations" => chunk.bases.iter().any(|b| b == name),
+                    "tests" => !defining.contains(idx)
+                        && whole_word(&chunk.content)
+                        && is_test_path(&chunk.file_path),
+                    _ => !defining.contains(idx) && whole_word(&chunk.content),
+                }
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+        matched.sort_by_key(|&idx| {
+            let c = &self.chunks[idx];
+            (c.file_path.clone(), c.start_line)
+        });
+        matched
+            .into_iter()
+            .take(top_k.max(1))
+            .map(|idx| crate::types::SearchResult {
+                chunk: self.chunks[idx].clone(),
+                score: 1.0,
+                match_lines: Vec::new(),
+            })
+            .collect()
+    }
+
     pub fn find_related(&self, source: &Chunk, top_k: usize) -> Vec<SearchResult> {
         let selector = source
             .language

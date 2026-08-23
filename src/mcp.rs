@@ -264,6 +264,26 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
             let payload = json!({"record_id":record_id,"results":results});
             Ok(text_result(payload))
         }
+        "navigate" => {
+            // Exact symbol resolution over the syntax-tree metadata; no
+            // embedding model involved, matches are facts not rankings.
+            let repo = args.get("repo").and_then(Value::as_str).context("repo is required")?;
+            let symbol = args.get("symbol").and_then(Value::as_str).context("symbol is required")?;
+            let relation = args.get("relation").and_then(Value::as_str).unwrap_or("definition");
+            let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(20) as usize;
+            let index = state.index(repo, state.content_scope)?;
+            let results =
+                index.navigate(symbol, relation, top_k.max(1), None);
+            Ok(text_result(json!({
+                "total": results.len(),
+                "results": results.iter().map(|r| json!({
+                    "file_path": r.chunk.file_path,
+                    "start_line": r.chunk.start_line,
+                    "end_line": r.chunk.end_line,
+                    "score": r.score,
+                })).collect::<Vec<_>>()
+            })))
+        }
         "find_related" => {
             let repo = args
                 .get("repo")
