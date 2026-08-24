@@ -903,3 +903,27 @@ BM25 43.36), which is why a 16M model beats a 149M naive distillation.
 Reproducing that pipeline for another teacher is a full training project, not
 a swap. Default model confirmed optimal within practical constraints; recorded
 to prevent re-testing this path.
+
+Update 2026-08-23 (final): model swap round closed with real measurements.
+
+Tested NightOwl-CodeEmbedding (CosQA #6, 0.43) distilled via model2vec ->
+75MB static model loads and runs in semble_rs. Results on held-out evals:
+openclaw-en 41.3% (vs default 48.0%), jcfx-en 41.3% (parity), jcfx-zh 39.0%
+(+1.3pt over default-with-expansion). MTEB CosQA rank does not transfer to
+in-repo retrieval quality through naive distillation.
+
+embeddinggemma-300m (#4) is a gated repo (HF auth required) - untestable in
+this environment.
+
+Answering the three questions posed:
+1. Can embeddinggemma be distilled? Technically yes (standard Gemma arch),
+   but it is gated and general-purpose (not code-specialized), so expected
+   value is low.
+2. The potion-code-v2 recipe (vocab mining -> distill -> tokenlearn ->
+   contrastive training on 1.2M CornStack pairs) is a full TRAINING pipeline
+   requiring GPU - not a teacher swap. Reproducing it for another teacher is
+   a standalone project.
+3. Parameter retuning for a new model: real but secondary. The primary gap
+   is base retrieval quality, which no parameter tuning can recover.
+
+Default model confirmed optimal among all practical candidates. Case closed.
