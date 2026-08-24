@@ -863,3 +863,22 @@ of scope for a single-binary tool. Two ideas evaluated:
 The genuinely portable lesson was architectural: chunk-level structured
 metadata (symbols/calls/bases/container) is valuable when a query-side
 counterpart consumes it - which our navigate API and CJK expansion now do.
+
+Update 2026-08-23 (follow-up agent, part 20): embedding-model swap
+investigation (MTEB CosQA leaderboard, <600M models). Conclusion: the default
+potion-code-16M-v2 stays. Details:
+
+1. Leaderboard models above it on CosQA (gte-modernbert-base ~43.5,
+   C2LLM-0.5B) are transformer architectures - semble_rs loads model2vec
+   static format only, so they are unusable without a serving stack.
+2. SweRankEmbed-Small (137M, SWE-bench-Lite Func@10 74.45%, domain-matched)
+   cannot be distilled: its NomicBert custom architecture lacks
+   get_input_embeddings support in the model2vec reshape flow (CodeRankEmbed
+   fails identically). No community static distillation exists.
+3. Available static alternatives measured on jcfx-zh/openclaw-en:
+   static-retrieval-mrl-en-v1 +2.6/-0.3pt, potion-retrieval-32M +1.6/-2.2pt,
+   multilingual-69m +2.3/-1.3pt - net flat-to-negative across both evals.
+
+If a future upgrade path is wanted, the concrete step is upstream: ask
+model2vec maintainers to support NomicBert reshaping, or distill
+SFR-Embedding-Code-400M_R (standard architecture) once GPU time is available.
