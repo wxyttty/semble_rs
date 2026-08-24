@@ -187,10 +187,75 @@ fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<(Vec<ChunkBoun
         return None;
     }
 
+    // SEMBLE_MERGE=off keeps every top-level definition as its own chunk
+    // (original semble v0.5.5 behavior); SEMBLE_MERGE_BUDGET overrides the
+    // coalescing budget; default greedily merges siblings up to
+    // DESIRED_CHUNK_LENGTH_CHARS for larger agent-facing context.
+    let merge_budget = std::env::var("SEMBLE_MERGE_BUDGET")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DESIRED_CHUNK_LENGTH_CHARS);
+    let merged = if std::env::var("SEMBLE_MERGE").ok().as_deref() == Some("off") {
+        boundaries
+    } else {
+        merge_adjacent_chunks(&boundaries, merge_budget)
+    };
+
     Some((
-        merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS),
+        split_oversized_chunks(source, &merged, SEMANTIC_WINDOW_CHARS),
         definitions,
     ))
+}
+
+/// Embedding window cap: chunks longer than this get line-aligned sub-windows
+/// so dense vectors keep per-topic signal. Original semble windowed at 750;
+/// measured on CosQA pure-cosine: 750-windowing 0.2343 vs whole-file 0.2156.
+const SEMANTIC_WINDOW_CHARS: usize = 750;
+
+/// Split boundaries that exceed the desired length at line breaks. A single
+/// large definition (one huge function/class) otherwise becomes one oversized
+/// chunk whose embedding dilutes per-topic signal; windowed sub-chunks keep
+/// dense-channel precision on long files. Mirrors the original semble
+/// behavior of windowing nodes down to the desired char budget.
+fn split_oversized_chunks(
+    source: &str,
+    chunks: &[ChunkBoundary],
+    desired_length: usize,
+) -> Vec<ChunkBoundary> {
+    let mut out = Vec::with_capacity(chunks.len());
+    for boundary in chunks {
+        if boundary.end - boundary.start <= desired_length {
+            out.push(ChunkBoundary {
+                start: boundary.start,
+                end: boundary.end,
+            });
+            continue;
+        }
+        let boundary_end = boundary.end;
+        let mut win_start = boundary.start;
+        while win_start < boundary_end {
+            let mut win_end = (win_start + desired_length).min(boundary_end);
+            // Byte windows must land on UTF-8 char boundaries and prefer the
+            // last newline inside the window for line-aligned splits.
+            while win_end < boundary_end && !source.is_char_boundary(win_end) {
+                win_end -= 1;
+            }
+            if win_end < boundary_end {
+                if let Some(pos) = source[win_start..win_end].rfind('\n') {
+                    let candidate = win_start + pos + 1;
+                    if candidate > win_start && source.is_char_boundary(candidate) {
+                        win_end = candidate;
+                    }
+                }
+            }
+            out.push(ChunkBoundary {
+                start: win_start,
+                end: win_end,
+            });
+            win_start = win_end;
+        }
+    }
+    out
 }
 
 fn merge_adjacent_chunks(chunks: &[ChunkBoundary], desired_length: usize) -> Vec<ChunkBoundary> {
@@ -544,8 +609,31 @@ pub fn chunk_from_tree_root(
             boundaries.push(ChunkBoundary { start: actual_start, end });
         }
     }
-    let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
-    assemble_chunks(source, file_path, language, &merged, &definitions, &calls, &bases)
+    // SEMBLE_MERGE=off keeps every top-level definition as its own chunk
+    // (original semble v0.5.5 behavior); SEMBLE_MERGE_BUDGET overrides the
+    // coalescing budget; default greedily merges siblings up to
+    // DESIRED_CHUNK_LENGTH_CHARS for larger agent-facing context.
+    let merge_budget = std::env::var("SEMBLE_MERGE_BUDGET")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DESIRED_CHUNK_LENGTH_CHARS);
+    let merged = if std::env::var("SEMBLE_MERGE").ok().as_deref() == Some("off") {
+        boundaries
+    } else {
+        merge_adjacent_chunks(&boundaries, merge_budget)
+    };
+    // SEMBLE_WINDOW=off restores whole-boundary chunks (pre-2026-08 default);
+    // SEMBLE_WINDOW_CHARS overrides the window budget for tuning.
+    let window_chars = std::env::var("SEMBLE_WINDOW_CHARS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(SEMANTIC_WINDOW_CHARS);
+    let windowed = if std::env::var("SEMBLE_WINDOW").ok().as_deref() == Some("off") {
+        merged
+    } else {
+        split_oversized_chunks(source, &merged, window_chars)
+    };
+    assemble_chunks(source, file_path, language, &windowed, &definitions, &calls, &bases)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -778,7 +866,15 @@ typealias Name = String
             !chunks[0].content.contains("class B"),
             "first chunk should end at the next top-level definition"
         );
-        assert!(chunks[1].content.trim_start().starts_with("class B"));
+        // Oversized definitions are line-windowed at SEMANTIC_WINDOW_CHARS, so
+        // class B starts its own chunk but may be followed by continuation
+        // windows; require only that a chunk begins at the definition.
+        assert!(
+            chunks
+                .iter()
+                .any(|c| c.content.trim_start().starts_with("class B")),
+            "some chunk must start at class B"
+        );
     }
 
     #[test]

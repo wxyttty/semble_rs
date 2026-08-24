@@ -1037,3 +1037,38 @@ crashed jcfx-zh to 31.0% (-9.3pt) - Chinese NL queries depend on the BM25 +
 CJK-expansion synergy that heavier semantic weighting dilutes. This is the
 multi-benchmark discipline doing its job: single-benchmark tuning is how you
 ship benchmark-specific regressions.
+
+Update 2026-08-24 (follow-up agent, part 26): chunk-windowing round - the
+CosQA gap vs original semble v0.5.5 was root-caused and closed.
+
+MCP measurement: original semble v0.5.5 (uvx semble[mcp]==0.5.5) on CosQA =
+0.2196 NDCG@10 vs our 0.2040. Decomposition with identical model showed the
+gap was NOT fusion or pool depth: pure-cosine over original's chunks 0.2343
+vs ours 0.2156. Root cause: original keeps every top-level definition as its
+own chunk and line-windows oversized ones at ~750 chars; we greedily merged
+siblings up to 1500, diluting per-definition embeddings.
+
+Change: after merging, boundaries longer than SEMANTIC_WINDOW_CHARS=750 are
+split at line-aligned windows (split_oversized_chunks). CACHE_VERSION 8->9.
+Five-benchmark official validation:
+  CosQA 0.2040 -> 0.2523 (+4.8pt), beats original v0.5.5 by +3.3pt
+  jcfx-zh 40.3 -> 43.3 (+3.0), jcfx-en 42.7 -> 44.7 (+2.0)
+  oc-en 47.7 -> 43.8 (-3.9), regression121 ndcg10 -0.04pt (noise)
+Product call: windowing stays DEFAULT - snippet-scale repos (the common
+agent case) gain everywhere; openclaw-scale monorepos regress modestly and
+are handled by multi-round agent queries anyway (user decision).
+
+Knobs added (all folded into the cache key to prevent stale-index reuse):
+  SEMBLE_WINDOW=off          whole-boundary chunks (old default)
+  SEMBLE_WINDOW_CHARS=N      window budget (default 750)
+  SEMBLE_MERGE=off           no sibling coalescing
+  SEMBLE_MERGE_BUDGET=N      merge budget override
+  SEMBLE_ALPHA=N             force semantic weight
+  SEMBLE_FUSION=rrf          rank fusion (measured worse; diagnostic only)
+
+Infra: `semble_rs bench --queries q.jsonl [-k N] <path>` loads the index once
+and answers all queries in-process (~70s for 500 CosQA queries vs minutes
+per-config before); fast_repo.py proxy gives HitFile@5/@10 per repo in ~15s
+warm. Cache-key lesson reinforced thrice today: env-toggled index-shape
+changes MUST invalidate or key the cache, otherwise A/B numbers silently
+measure one stale artifact.

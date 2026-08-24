@@ -765,7 +765,12 @@ pub fn search_hybrid(
     // Keep a wider candidate pool than the final result count.  A file may
     // have many chunks, and a narrow chunk-level pool can exclude the only
     // relevant chunk before file-level reranking has a chance to select it.
-    let candidate_count = top_k.saturating_mul(10).max(200);
+    // SEMBLE_POOL overrides for fusion-depth experiments (original v0.5.5
+    // used top_k*5; deeper pools change RRF rank dynamics).
+    let candidate_count = std::env::var("SEMBLE_POOL")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or_else(|| top_k.saturating_mul(10).max(200));
 
     let semantic_text = semantic_query(query);
     let query_embedding = match encoder.encode_single(&semantic_text) {

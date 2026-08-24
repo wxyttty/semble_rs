@@ -1,4 +1,5 @@
 use std::io::Read;
+use std::io::Write as IoWrite;
 use std::process;
 use std::time::Instant;
 
@@ -55,6 +56,20 @@ enum Commands {
         /// Local path (default: current directory)
         #[arg(default_value = ".")]
         path: String,
+    },
+    /// Batch-query an indexed repo in one process (tuning harness)
+    /// Query file: JSONL with at least {"text": "..."}; optional "qid".
+    #[command(hide = true)]
+    Bench {
+        /// Local path (default: current directory)
+        #[arg(default_value = ".")]
+        path: String,
+        /// Path to JSONL query file
+        #[arg(long)]
+        queries: String,
+        /// Results per query
+        #[arg(short = 'k', long = "top-k", default_value = "10")]
+        top_k: usize,
     },
     /// Search a codebase with keyword/symbol query
     Search {
@@ -601,6 +616,48 @@ fn main() {
                     process::exit(1);
                 }
             }
+        }
+        Commands::Bench {
+            path,
+            queries,
+            top_k,
+        } => {
+            let index =
+                build_index_scoped(&path, resolve_scope(&None, false), None);
+            let input = std::fs::read_to_string(&queries).unwrap_or_else(|e| {
+                eprintln!("read queries: {e}");
+                process::exit(1);
+            });
+            let stdout = std::io::stdout();
+            let mut writer = std::io::BufWriter::new(stdout.lock());
+            for line in input.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let v: serde_json::Value = match serde_json::from_str(line) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("bad query line: {e}");
+                        process::exit(1);
+                    }
+                };
+                let text = v["text"].as_str().unwrap_or_default();
+                if text.is_empty() {
+                    continue;
+                }
+                let results = index.search(text, top_k, None, None, None);
+                let docs: Vec<&str> = results
+                    .iter()
+                    .map(|r| r.chunk.file_path.as_str())
+                    .collect();
+                let qid = v.get("qid").and_then(|x| x.as_str()).unwrap_or("");
+                let _ = writeln!(
+                    writer,
+                    "{}",
+                    serde_json::json!({"qid": qid, "docs": docs})
+                );
+            }
+            let _ = writer.flush();
         }
         Commands::Search {
             query,

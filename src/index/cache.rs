@@ -18,7 +18,7 @@ use crate::types::Chunk;
 // whose postings were built from whole-run tokens.
 // v8: root_path recorded in the payload and a .meta.json sidecar written
 // per entry, enabling lazy orphan cleanup (repos that no longer exist).
-pub(crate) const CACHE_VERSION: u32 = 8;
+pub(crate) const CACHE_VERSION: u32 = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -98,6 +98,13 @@ pub(crate) fn cache_path(root: &Path, model_id: &str, content_scope: &str) -> Pa
     root.to_string_lossy().hash(&mut hasher);
     model_id.hash(&mut hasher);
     content_scope.hash(&mut hasher);
+    // Chunk-shape knobs change index content but not file stamps; folding them
+    // into the key prevents a stale same-version cache from silently serving
+    // chunks built under different merge/window settings (bit us repeatedly
+    // during tuning). Unknown/absent values hash as empty strings.
+    for key in ["SEMBLE_MERGE", "SEMBLE_MERGE_BUDGET", "SEMBLE_WINDOW", "SEMBLE_WINDOW_CHARS"] {
+        std::env::var(key).unwrap_or_default().hash(&mut hasher);
+    }
     cache_dir().join(format!("index-{:016x}.json", hasher.finish()))
 }
 
