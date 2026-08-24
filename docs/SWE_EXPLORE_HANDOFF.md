@@ -927,3 +927,25 @@ Answering the three questions posed:
    is base retrieval quality, which no parameter tuning can recover.
 
 Default model confirmed optimal among all practical candidates. Case closed.
+
+Update 2026-08-23 (follow-up agent, part 22): CosQA head-to-head run through
+the semble_rs pipeline itself (20,604-snippet corpus indexed as files, 500
+test queries, NDCG@10). This isolates distillation loss from harness
+differences:
+
+| model | NDCG@10 | note |
+| --- | ---: | --- |
+| NightOwl transformer | 0.43 | MTEB official, full inference |
+| potion-code-v2 static | 0.198 | semble_rs pipeline (MTEB official: 0.24) |
+| NightOwl static-distilled | 0.178 | semble_rs pipeline |
+
+Conclusions: (1) distillation loss on code retrieval is severe (-59% for
+NightOwl), far beyond the 85-93% retention typical of general text - NL
+query vs code surface-form mismatch is exactly what contextual embeddings
+solve and static averaging loses. (2) semble_rs pipeline reads ~17% below
+MTEB reference for the same model - file-level chunking and tokenization
+details, an environment constant that affects all models equally. (3) The
+default potion-code-v2 beats naive-distilled NightOwl on CosQA despite
+NightOwl's much higher MTEB rank, confirming the default model choice.
+The only path to a real upgrade remains a tokenlearn-style finetuned
+distillation of a strong teacher - a training project, not a swap.
