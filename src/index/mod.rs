@@ -103,10 +103,8 @@ impl SembleIndex {
         // Incremental refresh: same model/scope but a changed file set. Patch
         // the cached payload in place and persist it, so an agent's edits
         // re-encode only the touched files instead of the whole repository.
-        // Incremental refresh: same model/scope but a changed file set. Patch
-        // the cached payload in place and persist it, so an agent's edits
-        // re-encode only the touched files instead of the whole repository.
         // After this, the normal warm path below hits naturally.
+        let mut refreshed: Option<cache::CachedIndex> = None;
         if let Some(new_stamp) = stamp.as_ref() {
             if timing {
                 eprintln!(
@@ -142,6 +140,10 @@ impl SembleIndex {
                             &sidecars.flat_embeddings,
                         );
                         cache::save(&cache_path, &stale_payload);
+                        // Keep the freshly patched payload in memory: the warm
+                        // path below would otherwise re-read what was just
+                        // written.
+                        refreshed = Some(stale_payload);
                         if timing {
                             eprintln!(
                                 "[semble_rs timing] incremental_refresh={}ms removed={} modified={} added={} reused_rows={}",
@@ -159,15 +161,15 @@ impl SembleIndex {
                 }
             }
         }
+        // Prefer the in-memory payload from the incremental pass (freshly
+        // patched, already parsed); otherwise reuse first_load - parsing the
+        // same 100MB+ file twice dominated large-repo warm starts.
+        let mut warm_source = refreshed.or_else(|| first_load.take());
         let cached = stamp.as_ref().and_then(|stamp| {
-            let load_started = Instant::now();
-            let mut payload = match first_load.take() {
+            let mut payload = match warm_source.take() {
                 Some(p) => p,
                 None => cache::load(&cache_path)?,
             };
-            if timing {
-                eprintln!("[semble_rs timing] cache_json_parse={}ms", load_started.elapsed().as_millis());
-            }
             if payload.version != cache::CACHE_VERSION
                 || payload.model_id != encoder.model_id()
                 || payload.content_scope != content_scope_tag(content_scope)
@@ -175,33 +177,36 @@ impl SembleIndex {
             {
                 return None;
             }
-            let embed_started = Instant::now();
-            let bm25_started = Instant::now();
-            let loaded_bm25 = Bm25Index::load_binary(&cache::bm25_sidecar_path(&cache_path));
+            // Payload (bincode), BM25 postings and the embedding sidecar are
+            // independent files; read them concurrently. On a 222k-chunk repo
+            // this hides the two largest reads behind each other.
+            let sidecars_started = Instant::now();
+            let bm25_path = cache::bm25_sidecar_path(&cache_path);
+            let emb_path = cache::embeddings_sidecar_path(&cache_path);
+            let (count, dim) = (payload.embedding_count, payload.embedding_dim);
+            let (loaded_bm25, values) = std::thread::scope(|scope| {
+                let h_bm25 =
+                    scope.spawn(|| Bm25Index::load_binary(&bm25_path));
+                let h_emb =
+                    scope.spawn(|| cache::load_embeddings_raw(&emb_path, count, dim));
+                (
+                    h_bm25.join().unwrap_or(None),
+                    h_emb.join().unwrap_or(None),
+                )
+            });
             if timing {
                 eprintln!(
-                    "[semble_rs timing] warm_bm25_load={} bm25_parse={}ms bytes={}",
-                    loaded_bm25.is_some(),
-                    bm25_started.elapsed().as_millis(),
-                    std::fs::metadata(cache::bm25_sidecar_path(&cache_path))
-                        .map(|m| m.len())
-                        .unwrap_or(0)
+                    "[semble_rs timing] warm_sidecars_parallel={}ms bytes={}",
+                    sidecars_started.elapsed().as_millis(),
+                    std::fs::metadata(&bm25_path).map(|m| m.len()).unwrap_or(0)
                 );
             }
-            let semantic_index = if payload.embedding_count > 0 {
-                let values = cache::load_embeddings_raw(
-                    &cache::embeddings_sidecar_path(&cache_path),
-                    payload.embedding_count,
-                    payload.embedding_dim,
-                )?;
+            let semantic_index = if count > 0 {
                 // v10+ sidecars store unit-norm rows; loading skips normalize.
-                SemanticIndex::from_flat_normalized(values, payload.embedding_dim).ok()?
+                SemanticIndex::from_flat_normalized(values?, dim).ok()?
             } else {
                 SemanticIndex::from_flat(Vec::new(), 0).ok()?
             };
-            if timing {
-                eprintln!("[semble_rs timing] embeddings_load_normalize={}ms", embed_started.elapsed().as_millis());
-            }
             let graph_started = Instant::now();
             let mut graph = payload.graph;
             graph.rebuild_reverse_index();

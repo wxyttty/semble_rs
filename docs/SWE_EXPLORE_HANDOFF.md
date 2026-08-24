@@ -1131,3 +1131,20 @@ sidecar/model loads are now disk-bandwidth-bound, mmap saves little.
 Cache-format migration note: load() falls back to legacy index-hash.json so
 the first post-upgrade run reuses the old cache instead of rebuilding; save
 writes .bin only. cleanup_orphans sweeps both extensions.
+
+Update 2026-08-24 (follow-up agent, part 29): parallelism ceiling + load
+round.
+
+Thread-scaling sweep on M4 (4P+6E cores) for cold encode: 2T=23.9s,
+4T=15.1s, 6T=12.8s, 8T=12.2s, 10T=11.2s, 12T=11.8s, 16T=11.1s. Ten threads
+(default rayon = num_cpus) is already the memory-bandwidth plateau - more
+threads gain nothing. The "only 2x from rayon" is the workload (random row
+access into a 64MB embedding table), not under-parallelization. Further
+encode speedup requires SIMD pooling or quantized tables (upstream).
+
+Load round: warm hits re-parsed the cache payload a second time and read
+BM25 + embedding sidecars sequentially. Now: refreshed-or-first payload
+reused in memory (no second parse), sidecars read concurrently via scoped
+threads. openclaw warm 413 -> 373ms (from_path_total; was 870ms three
+rounds ago). Incremental-refresh path regression-tested (1ms patch,
+modified=1, reused rows). CosQA bit-stable 0.2642; 152 tests pass.
