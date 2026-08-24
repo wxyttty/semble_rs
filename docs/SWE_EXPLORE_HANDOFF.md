@@ -822,3 +822,11 @@ out of scope. Two portable findings adopted for evaluation:
 From code-deep (borrowed idea, to implement next): progressive output
 projection - bounded response sizes per detail level so agents never receive
 unbounded snippets; direct fit for our line_budget work.
+
+Update 2026-08-23 (follow-up agent, part 17): progressive output projection
+ported from code-deep's explore projection. `search --detail minimal|standard`
+caps per-snippet lines (10/30) and total output characters (~8k/20k); rank
+order is preserved, oversized snippets truncate at the cap, and results that
+no longer fit are dropped whole. Measured on openclaw: full JSON 9.5KB ->
+standard 7.2KB (-24%) -> minimal 3.8KB (-60%). Default remains full; the
+regression121 gate is unaffected (it uses --outline, not --json).

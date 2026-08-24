@@ -78,6 +78,10 @@ enum Commands {
         /// Output as JSON (for agent/tool integration)
         #[arg(long)]
         json: bool,
+        /// Progressive output projection: minimal caps each snippet at 10 lines
+        /// and total output at ~8k chars; standard at 30 lines / ~20k chars
+        #[arg(long = "detail", value_parser = ["minimal", "standard", "full"], default_value = "full")]
+        detail: Option<String>,
         /// Compact output: file paths, scores, and match lines only (minimal tokens)
         #[arg(long)]
         compact: bool,
@@ -604,6 +608,7 @@ fn main() {
             include_text_files,
             content,
             line_budget,
+            detail,
             json,
             compact,
             strip,
@@ -626,6 +631,7 @@ fn main() {
                 started.elapsed().as_millis(),
                 &results,
             );
+            let results = project_results(&results, detail.as_deref().unwrap_or("full"));
             if outline {
                 print_outline(&results);
             } else if group {
@@ -678,6 +684,48 @@ fn main() {
             }
         }
     }
+}
+
+
+/// Progressive output projection (ported from code-deep's explore projection):
+/// cap per-snippet lines and total characters so agents never receive
+/// unbounded output. `full` bypasses projection entirely.
+fn project_results(results: &[SearchResult], detail: &str) -> Vec<SearchResult> {
+    let (max_snippet_lines, max_chars) = match detail {
+        "minimal" => (10usize, 8_000usize),
+        "standard" => (30, 20_000),
+        _ => return results.to_vec(),
+    };
+    let mut kept: Vec<SearchResult> = Vec::new();
+    let mut total: usize = 0;
+    for r in results {
+        let mut chunk = r.chunk.clone();
+        let snippet_len: usize = {
+            let lines: Vec<&str> = chunk.content.lines().collect();
+            if lines.len() > max_snippet_lines {
+                let keep = max_snippet_lines;
+                chunk.content = lines[..keep].join("\n");
+                chunk.end_line = chunk.start_line.saturating_add(keep.saturating_sub(1));
+            }
+            chunk.content.len()
+        };
+        total += snippet_len;
+        if total > max_chars && !kept.is_empty() {
+            break;
+        }
+        let snippet_end = chunk.end_line;
+        kept.push(SearchResult {
+            chunk,
+            score: r.score,
+            match_lines: r
+                .match_lines
+                .iter()
+                .filter(|m| m.line <= snippet_end)
+                .cloned()
+                .collect(),
+        });
+    }
+    kept
 }
 
 fn print_compact(results: &[SearchResult]) {
