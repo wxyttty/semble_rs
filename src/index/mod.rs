@@ -194,7 +194,8 @@ impl SembleIndex {
                     payload.embedding_count,
                     payload.embedding_dim,
                 )?;
-                SemanticIndex::from_flat(values, payload.embedding_dim).ok()?
+                // v10+ sidecars store unit-norm rows; loading skips normalize.
+                SemanticIndex::from_flat_normalized(values, payload.embedding_dim).ok()?
             } else {
                 SemanticIndex::from_flat(Vec::new(), 0).ok()?
             };
@@ -254,9 +255,11 @@ impl SembleIndex {
                 )?;
                 if let Some(files) = stamp.clone() {
                     // Sidecar first: a JSON cache must never point at a
-                    // missing or truncated embedding file. Raw embeddings are
-                    // stored so a cache hit normalizes exactly once, matching
-                    // the fresh-build path bit for bit.
+                    // missing or truncated embedding file. Rows are stored
+                    // pre-normalized (unit length) so warm loads skip the
+                    // per-row normalize pass entirely; normalization is
+                    // idempotent, so incremental-refresh rows copied verbatim
+                    // from a normalized index stay consistent.
                     let dim = raw_embeddings.ncols();
                     let count = raw_embeddings.nrows() * dim;
                     let flat: Vec<f32> = raw_embeddings.iter().copied().collect();

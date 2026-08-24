@@ -70,13 +70,34 @@ pub struct SemanticIndex {
 
 impl SemanticIndex {
     pub fn new(mut embeddings: Array2<f32>) -> Self {
-        for mut row in embeddings.axis_iter_mut(Axis(0)) {
-            let norm: f32 = row.iter().map(|x| x * x).sum::<f32>().sqrt();
-            if norm > 1e-12 {
-                row.mapv_inplace(|x| x / norm);
-            }
-        }
+        // Large repos carry 200k+ rows; the normalize pass is embarrassingly
+        // parallel and shows up directly in cold-build time.
+        embeddings
+            .axis_iter_mut(Axis(0))
+            .par_bridge()
+            .for_each(|mut row| {
+                let norm: f32 = row.iter().map(|x| x * x).sum::<f32>().sqrt();
+                if norm > 1e-12 {
+                    row.mapv_inplace(|x| x / norm);
+                }
+            });
         Self { embeddings }
+    }
+
+    /// Warm-load constructor for sidecars that already store unit-norm rows:
+    /// skips the normalize pass (126ms on a 222k-row repo).
+    pub fn from_flat_normalized(values: Vec<f32>, dim: usize) -> anyhow::Result<Self> {
+        if dim == 0 {
+            return Ok(Self {
+                embeddings: Array2::zeros((0, 0)),
+            });
+        }
+        if values.len() % dim != 0 {
+            anyhow::bail!("flat embeddings are not divisible by dimension");
+        }
+        let embeddings = Array2::from_shape_vec((values.len() / dim, dim), values)
+            .context("failed to reshape flat embeddings")?;
+        Ok(Self { embeddings })
     }
 
     pub fn to_rows(&self) -> Vec<Vec<f32>> {

@@ -1099,3 +1099,35 @@ measures 0.2642 NDCG@10 deterministically (build-config change moved it
 Remaining known headroom, not pursued this round: cache JSON -> binary
 format (25ms/190MB-parse), source_stamp walk parallelization (55-246ms),
 encoder mmap load (48ms), SIMD pooling upstream contribution to model2vec-rs.
+
+Update 2026-08-24 (follow-up agent, part 28): dependency survey + speed round 2.
+
+model2vec Python 0.9.0 vs Rust crate 0.2.1: most Python releases target the
+TRAINING/distillation pipeline (tokenlearn refactor, frozen weights,
+skeletoken tokenizer swap, vocabulary quantization, configurable pooling).
+Inference-relevant deltas are quantization (int8 embeddings), faster cached
+loads, and the skeletoken tokenizer - none urgent for semble_rs since our
+encode bottleneck was single-threadedness, fixed in-house with rayon. The
+Rust crate has no newer version and no alternative implementation.
+
+semble-grammars (MinishLab): precompiled tree-sitter grammars for 77
+languages shipped as platform wheels, consumed by Python semble as a HARD
+dependency (>=0.1.2, not optional). semble_rs hardcodes 12 grammar crates.
+Worth absorbing long-term: broader language coverage without per-language
+compile-time cost - would need dynamic .so loading or feature-gated crates;
+recorded as future architecture work, not a quick win.
+
+Speed round 2 (all measured on openclaw, 17k files / 222k chunks):
+  bincode cache payload (v10): cache parse 280 -> 81ms
+  pre-normalized embedding sidecar: normalize-on-load 126 -> ~0 (rest is
+    sidecar disk read); CACHE_VERSION bumped because old caches stored raw
+    rows that the skip-normalize path would silently misread
+  parallel stat() in source_stamp: 82 -> 64ms
+Warm query total 870 -> 413ms (-53%; cumulative -76% vs the 495ms+ era
+before compute_file_sizes fix). Cold build 18.2s (from 29.8s two rounds
+ago). CosQA NDCG@10 0.2642 bit-stable across formats. Encoder mmap skipped:
+sidecar/model loads are now disk-bandwidth-bound, mmap saves little.
+
+Cache-format migration note: load() falls back to legacy index-hash.json so
+the first post-upgrade run reuses the old cache instead of rebuilding; save
+writes .bin only. cleanup_orphans sweeps both extensions.
