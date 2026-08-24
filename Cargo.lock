@@ -1359,6 +1359,7 @@ dependencies = [
  "model2vec-rs",
  "ndarray",
  "once_cell",
+ "rayon",
  "regex",
  "serde",
  "serde_json",

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use model2vec_rs::model::StaticModel;
 use ndarray::{Array1, Array2, Axis};
+use rayon::prelude::*;
 
 const DEFAULT_MODEL_NAME: &str = "minishlab/potion-code-16M-v2";
 
@@ -45,9 +46,20 @@ impl StaticEncoder {
         if texts.is_empty() {
             return Ok(Array2::zeros((0, self.dim)));
         }
-        let vecs = self.model.encode(texts);
-        let n = vecs.len();
-        let flat: Vec<f32> = vecs.into_iter().flatten().collect();
+        // model2vec-rs <=0.2.1 encodes single-threaded; tokenize + pool are
+        // read-only on the shared model, so fan out across rayon workers.
+        // Slices keep result order deterministic.
+        let threads = rayon::current_num_threads().max(1);
+        let slice_len = (texts.len() / threads).clamp(512, 8192);
+        let batches: Vec<Vec<Vec<f32>>> = texts
+            .par_chunks(slice_len)
+            .map(|slice| self.model.encode(slice))
+            .collect();
+        let n: usize = batches.iter().map(|b| b.len()).sum();
+        let flat: Vec<f32> = batches
+            .into_iter()
+            .flat_map(|b| b.into_iter().flatten())
+            .collect();
         Array2::from_shape_vec((n, self.dim), flat).context("Failed to reshape embeddings")
     }
 }

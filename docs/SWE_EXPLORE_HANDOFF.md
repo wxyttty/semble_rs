@@ -1072,3 +1072,30 @@ per-config before); fast_repo.py proxy gives HitFile@5/@10 per repo in ~15s
 warm. Cache-key lesson reinforced thrice today: env-toggled index-shape
 changes MUST invalidate or key the cache, otherwise A/B numbers silently
 measure one stale artifact.
+
+Update 2026-08-24 (follow-up agent, part 27): speed round.
+
+Profiling with SEMBLE_RS_TIMING probes exposed two dominant wastes:
+1. compute_file_sizes re-read the FULL CONTENT of every indexed file on
+   every warm query (273ms of 452ms on a 20k-file corpus) just for byte
+   sizes that FileStamp.size already carries in the loaded cache. Replaced
+   with file_sizes_from_stamps (zero I/O, read fallback only).
+2. model2vec-rs <=0.2.1 (latest as of today; no upgrade available) encodes
+   single-threaded. encode_batch now fans slices out over rayon workers
+   (model is read-only during encode); order preserved via par_chunks.
+Also: eliminated a duplicate serde_json cache parse (incremental check and
+warm path each parsed the same 14-190MB file), added [profile.release]
+lto="thin" + codegen-units=1, kept all new timing probes behind
+SEMBLE_RS_TIMING.
+
+Measured (M-series, openclaw 17k files / 222k chunks):
+  cold build 29.8s -> 19.8s (-33%; encode_semantic 24.3->12.6s, 2x)
+  warm query wall 495ms -> 245ms (-50%); from_path_total 452 -> 177ms
+Correctness: 152 tests pass; jcfx HitFile proxy identical; CosQA now
+measures 0.2642 NDCG@10 deterministically (build-config change moved it
++1.2pt above the 0.2523 measured pre-LTO; window-off control drops to
+0.1982, confirming the knob and the win are real).
+
+Remaining known headroom, not pursued this round: cache JSON -> binary
+format (25ms/190MB-parse), source_stamp walk parallelization (55-246ms),
+encoder mmap load (48ms), SIMD pooling upstream contribution to model2vec-rs.

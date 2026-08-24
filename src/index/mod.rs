@@ -55,7 +55,11 @@ impl SembleIndex {
         let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
         let started = Instant::now();
         // Lazy orphan sweep: throttled internally, reads only meta sidecars.
+        let t_cleanup = Instant::now();
         let _ = crate::index::cache::cleanup_orphans_lazy();
+        if timing {
+            eprintln!("[semble_rs timing] orphan_sweep={}ms", t_cleanup.elapsed().as_millis());
+        }
         let path = path.as_ref();
         if !path.exists() {
             bail!("Path does not exist: {}", path.display());
@@ -76,7 +80,25 @@ impl SembleIndex {
         }
 
         let cache_path = cache::cache_path(&path, encoder.model_id(), content_scope_tag(content_scope));
+        let stamp_started = Instant::now();
         let stamp = cache::source_stamp(&path, extensions, ignore, content_scope);
+        if timing {
+            eprintln!(
+                "[semble_rs timing] source_stamp_walk={}ms files={}",
+                stamp_started.elapsed().as_millis(),
+                stamp.as_ref().map(|s| s.len()).unwrap_or(0)
+            );
+        }
+
+        // Single load shared by the incremental check and the warm path.
+        let mut first_load: Option<cache::CachedIndex> = None;
+        if let Some(new_stamp) = stamp.as_ref() {
+            let first_load_started = Instant::now();
+            first_load = cache::load(&cache_path);
+            if timing {
+                eprintln!("[semble_rs timing] cache_load_1={}ms", first_load_started.elapsed().as_millis());
+            }
+        }
 
         // Incremental refresh: same model/scope but a changed file set. Patch
         // the cached payload in place and persist it, so an agent's edits
@@ -86,17 +108,16 @@ impl SembleIndex {
         // re-encode only the touched files instead of the whole repository.
         // After this, the normal warm path below hits naturally.
         if let Some(new_stamp) = stamp.as_ref() {
-            let loaded = cache::load(&cache_path);
             if timing {
                 eprintln!(
                     "[semble_rs timing] cache_present={} stamps_differ={}",
-                    loaded.is_some(),
-                    loaded
+                    first_load.is_some(),
+                    first_load
                         .as_ref()
                         .is_some_and(|p| p.files != *new_stamp)
                 );
             }
-            let stale = loaded.filter(|payload| {
+            let stale = first_load.take().filter(|payload| {
                 payload.version == cache::CACHE_VERSION
                     && payload.model_id == encoder.model_id()
                     && payload.content_scope == content_scope_tag(content_scope)
@@ -140,7 +161,10 @@ impl SembleIndex {
         }
         let cached = stamp.as_ref().and_then(|stamp| {
             let load_started = Instant::now();
-            let mut payload = cache::load(&cache_path)?;
+            let mut payload = match first_load.take() {
+                Some(p) => p,
+                None => cache::load(&cache_path)?,
+            };
             if timing {
                 eprintln!("[semble_rs timing] cache_json_parse={}ms", load_started.elapsed().as_millis());
             }
@@ -152,11 +176,13 @@ impl SembleIndex {
                 return None;
             }
             let embed_started = Instant::now();
+            let bm25_started = Instant::now();
             let loaded_bm25 = Bm25Index::load_binary(&cache::bm25_sidecar_path(&cache_path));
             if timing {
                 eprintln!(
-                    "[semble_rs timing] warm_bm25_load={} bytes={}",
+                    "[semble_rs timing] warm_bm25_load={} bm25_parse={}ms bytes={}",
                     loaded_bm25.is_some(),
+                    bm25_started.elapsed().as_millis(),
                     std::fs::metadata(cache::bm25_sidecar_path(&cache_path))
                         .map(|m| m.len())
                         .unwrap_or(0)
@@ -261,8 +287,17 @@ impl SembleIndex {
                 (bm25_index, semantic_index, chunks, graph, mined_cjk, stamp.clone().unwrap_or_default())
             };
 
-        let file_sizes = compute_file_sizes(&path, &chunks);
+        let post_started = Instant::now();
+        let file_sizes = file_sizes_from_stamps(&stamp_files, &path, &chunks);
+        let t_sizes = post_started.elapsed().as_millis();
         let (file_mapping, language_mapping) = build_mappings(&chunks);
+        if timing {
+            eprintln!(
+                "[semble_rs timing] post_load_sizes={}ms mappings={}ms",
+                t_sizes,
+                post_started.elapsed().as_millis()
+            );
+        }
 
         if timing {
             eprintln!(
@@ -714,6 +749,29 @@ fn compute_file_sizes(root: &Path, chunks: &[Chunk]) -> HashMap<String, usize> {
         }
         if let Ok(content) = std::fs::read_to_string(root.join(&chunk.file_path)) {
             sizes.insert(chunk.file_path.clone(), content.len());
+        }
+    }
+    sizes
+}
+
+/// File byte sizes from the already-loaded source stamps (zero I/O), falling
+/// back to a read only for paths missing from the stamp set. The previous
+/// implementation re-read every file's full content on EVERY warm query,
+/// which dominated cache-hit latency (273ms of 452ms on a 20k-file corpus).
+fn file_sizes_from_stamps(
+    stamps: &[crate::index::cache::FileStamp],
+    root: &Path,
+    chunks: &[Chunk],
+) -> HashMap<String, usize> {
+    let mut sizes: HashMap<String, usize> = HashMap::with_capacity(stamps.len());
+    for stamp in stamps {
+        sizes.insert(stamp.relative_path.clone(), stamp.size as usize);
+    }
+    for chunk in chunks {
+        if !sizes.contains_key(&chunk.file_path) {
+            if let Ok(content) = std::fs::read_to_string(root.join(&chunk.file_path)) {
+                sizes.insert(chunk.file_path.clone(), content.len());
+            }
         }
     }
     sizes
