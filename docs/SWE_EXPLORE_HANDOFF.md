@@ -949,3 +949,32 @@ default potion-code-v2 beats naive-distilled NightOwl on CosQA despite
 NightOwl's much higher MTEB rank, confirming the default model choice.
 The only path to a real upgrade remains a tokenlearn-style finetuned
 distillation of a strong teacher - a training project, not a swap.
+
+Update 2026-08-24 (follow-up agent, part 23): macOS finetuning validation -
+three experiments, all run locally (CPU/MPS, no GPU):
+
+| experiment | CosQA NDCG@10 | repo evals |
+| --- | ---: | --- |
+| potion-code-v2 baseline | 0.198 | oc-en 48.0 / jcfx-zh 37.7 |
+| + MNRL contrastive on CornStack 100k | 0.141 | - |
+| + tokenlearn-style MSE regression to teacher (20k pairs) | 0.189 | oc-en 48.3 / jcfx-zh 36.0 |
+
+Findings: (1) naive MNRL finetuning causes catastrophic forgetting
+(-29%); (2) teacher-regression finetuning is neutral-to-slightly-negative.
+Root cause: the shipped artifact already received the full recipe (vocab
+mining + distill + tokenlearn finetuning on the same CornStack distribution
++ contrastive stage). Re-running a weaker subset of that recipe cannot
+exceed it - the ceiling of "reproduce the original" was reached. The -59%
+distillation loss measured for NightOwl applies to NAIVE distillation;
+potion-code-v2's published scores already include their finetuning recovery.
+
+macOS training verdict: fully feasible. Teacher inference 1367s/40k texts on
+CPU (MPS works for inference too); static finetuning ~30s. Two pitfalls
+documented: fp16 embedding weights make AdamW NaN (eps underflows in half
+precision - cast to fp32 for training), and MPS embedding_backward produces
+NaN with duplicate indices.
+
+Strategic conclusion unchanged and now evidence-backed: further quality
+gains require a BETTER TEACHER or a better objective, not more finetuning
+of the same base. The engine choice remains sound for the agent use-case
+(speed/deps tradeoff); absolute retrieval ceiling is model-bound.
