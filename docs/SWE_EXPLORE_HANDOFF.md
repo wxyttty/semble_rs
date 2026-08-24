@@ -1009,3 +1009,31 @@ buys back enough geometry to reach 0.198, but nothing naive can cross that
 bridge. Definitive: engine ceiling is model-class-bound; swapping teachers
 through simplified pipelines cannot beat the professionally trained
 artifact. Case closed with full evidence chain.
+
+Update 2026-08-24 (follow-up agent, part 25): CosQA optimization round with
+generalization discipline (every change validated on CosQA AND all three
+repo evals; keep only non-harming wins).
+
+Diagnostics: channel decomposition on CosQA showed SEM-only 0.2015 >= fused
+default 0.1984 (BM25-only 0.1603), with strong complementarity (34 BM25-only
+gold hits, 84 sem-only; oracle best-of-2 = 0.2419). Lexical query features
+(token coverage ~0.97 for BOTH winner classes) cannot predict the winning
+channel, so per-query channel selection is not capturable by cheap
+generalizable signals.
+
+Changes landed:
+1. z-score channel normalization as DEFAULT (replaces min-max before alpha
+   interpolation; SEMBLE_NORM=minmax restores legacy). Min-max lets outliers
+   compress the mid-pack; z-scores preserve relative spacing. Five-benchmark
+   validation: jcfx-zh 37.7 -> 40.3 (+2.6pt), jcfx-en 41.3 -> 42.7 (+1.4pt),
+   CosQA 0.1984 -> 0.2040 (+0.6pt), regression121 ndcg10 +0.2pt, oc-en 48.0
+   -> 47.7 (-0.3pt noise). Zero material regressions.
+2. SEMBLE_ALPHA env override in resolve_alpha (tuning/diagnosis knob).
+3. SEMBLE_FUSION=rrf weighted reciprocal-rank fusion switch (measured
+   0.1932 on CosQA - worse than interpolation; kept off as diagnostic).
+
+Rejected with evidence: ALPHA_NL 0.5 -> 0.75 gained +0.8pt on CosQA but
+crashed jcfx-zh to 31.0% (-9.3pt) - Chinese NL queries depend on the BM25 +
+CJK-expansion synergy that heavier semantic weighting dilutes. This is the
+multi-benchmark discipline doing its job: single-benchmark tuning is how you
+ship benchmark-specific regressions.

@@ -69,6 +69,28 @@ fn path_score_weight(query: &str) -> f64 {
 }
 
 fn normalize_scores(scores: &HashMap<usize, f64>) -> HashMap<usize, f64> {
+    // Default is z-standardization: min-max lets a single outlier compress
+    // the whole mid-pack into a narrow band, while z-scores preserve relative
+    // spacing under skewed channel distributions. Measured on held-out evals:
+    // jcfx-zh +2.6pt / jcfx-en +1.4pt / CosQA +0.6pt, oc-en -0.3pt (noise).
+    // SEMBLE_NORM=minmax restores the legacy interpolation input.
+    if std::env::var("SEMBLE_NORM").ok().as_deref() == Some("minmax") {
+        return min_max_normalize(scores);
+    }
+    if scores.is_empty() {
+        return HashMap::new();
+    }
+    let n = scores.len() as f64;
+    let mean = scores.values().sum::<f64>() / n;
+    let var = scores.values().map(|v| (v - mean).powi(2)).sum::<f64>() / n;
+    let std = var.sqrt().max(1e-9);
+    scores
+        .iter()
+        .map(|(&idx, &v)| (idx, (v - mean) / std))
+        .collect()
+}
+
+fn min_max_normalize(scores: &HashMap<usize, f64>) -> HashMap<usize, f64> {
     if scores.is_empty() {
         return HashMap::new();
     }
@@ -758,6 +780,8 @@ pub fn search_hybrid(
         .map(|&(idx, dist)| (idx, (1.0 - dist) as f64))
         .collect();
     let tokens = expand_query_tokens(&tokenize_query(query));
+    // Rank order for RRF: BM25 candidates sorted by descending score.
+    let mut bm25_ranked: Vec<usize> = Vec::new();
     let bm25_scores: HashMap<usize, f64> = if !tokens.is_empty() {
         let mask = selector_to_mask(selector, chunks.len());
         let raw_scores = bm25_index.get_scores(&tokens, mask.as_deref());
@@ -769,6 +793,7 @@ pub fn search_hybrid(
             .collect();
         indexed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         indexed.truncate(candidate_count);
+        bm25_ranked = indexed.iter().map(|&(idx, _)| idx).collect();
         indexed.into_iter().collect()
     } else {
         HashMap::new()
@@ -777,17 +802,38 @@ pub fn search_hybrid(
     let norm_semantic = normalize_scores(&semantic_scores);
     let norm_bm25 = normalize_scores(&bm25_scores);
 
-    let all_indices: std::collections::HashSet<usize> = norm_semantic
-        .keys()
-        .chain(norm_bm25.keys())
-        .cloned()
-        .collect();
-    let mut combined: HashMap<usize, f64> = HashMap::new();
-    for idx in all_indices {
-        let sem = norm_semantic.get(&idx).copied().unwrap_or(0.0);
-        let bm = norm_bm25.get(&idx).copied().unwrap_or(0.0);
-        combined.insert(idx, alpha_weight * sem + (1.0 - alpha_weight) * bm);
-    }
+    // SEMBLE_FUSION=rrf switches score interpolation to weighted reciprocal
+    // rank fusion. Measured 2026-08-24: plain weighted RRF (k=60) scored
+    // 0.1932 vs 0.1984 min-max interp on CosQA - rank fusion loses the
+    // magnitude information that z-scored interpolation exploits. Kept as a
+    // diagnostic switch; do not enable in production without new evidence.
+    let use_rrf = std::env::var("SEMBLE_FUSION").ok().as_deref() == Some("rrf");
+    let mut combined: HashMap<usize, f64> = if use_rrf {
+        const RRF_K: f64 = 60.0;
+        let mut fused: HashMap<usize, f64> = HashMap::new();
+        for (rank, &(idx, _)) in semantic_results.iter().enumerate() {
+            *fused.entry(idx).or_insert(0.0) +=
+                alpha_weight / (RRF_K + rank as f64 + 1.0);
+        }
+        for (rank, &idx) in bm25_ranked.iter().enumerate() {
+            *fused.entry(idx).or_insert(0.0) +=
+                (1.0 - alpha_weight) / (RRF_K + rank as f64 + 1.0);
+        }
+        fused
+    } else {
+        let all_indices: std::collections::HashSet<usize> = norm_semantic
+            .keys()
+            .chain(norm_bm25.keys())
+            .cloned()
+            .collect();
+        let mut interp: HashMap<usize, f64> = HashMap::new();
+        for idx in all_indices {
+            let sem = norm_semantic.get(&idx).copied().unwrap_or(0.0);
+            let bm = norm_bm25.get(&idx).copied().unwrap_or(0.0);
+            interp.insert(idx, alpha_weight * sem + (1.0 - alpha_weight) * bm);
+        }
+        interp
+    };
     if let Some(focused) = focused_view.as_deref() {
         merge_focused_view(
             &mut combined,

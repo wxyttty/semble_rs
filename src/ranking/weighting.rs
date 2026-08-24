@@ -9,6 +9,12 @@ pub fn resolve_alpha(query: &str, alpha: Option<f64>) -> f64 {
     if let Some(a) = alpha {
         return a;
     }
+    // Tuning/diagnosis knob: force the semantic weight without editing callers.
+    if let Ok(s) = std::env::var("SEMBLE_ALPHA") {
+        if let Ok(a) = s.parse::<f64>() {
+            return a.clamp(0.0, 1.0);
+        }
+    }
     if is_symbol_query(query) {
         ALPHA_SYMBOL
     } else if contains_cjk(query) {
