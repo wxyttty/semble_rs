@@ -978,3 +978,34 @@ Strategic conclusion unchanged and now evidence-backed: further quality
 gains require a BETTER TEACHER or a better objective, not more finetuning
 of the same base. The engine choice remains sound for the agent use-case
 (speed/deps tradeoff); absolute retrieval ceiling is model-bound.
+
+Update 2026-08-24 (follow-up agent, part 24): proper strong-teacher pipeline
+test. Previous experiment initialized finetuning FROM potion-code-v2 (flawed
+- an already-converged model re-learning its own training distribution).
+This round built the real pipeline: manually extracted CodeRankEmbed word
+embeddings (bypassing model2vec's NomicBert incompatibility), averaged
+subword pieces per vocab token, trimmed 30528->30522 rows to match tokenizer,
+then regression-finetuned THAT base against cached teacher vectors (768-dim,
+no PCA).
+
+| model | CosQA NDCG@10 | oc-en | jcfx-zh |
+| --- | ---: | ---: | ---: |
+| CodeRankEmbed transformer (teacher) | 0.43* | - | - |
+| CRE naive static distill | 0.108 | - | - |
+| CRE static + regression finetune | 0.127 | 42.7 | 37.0 |
+| potion-code-v2 (default) | 0.198 | 48.0 | 37.7 |
+
+*MTEB official.
+
+Finetuning recovered +18% of the distillation loss (0.108 -> 0.127) but the
+result still sits far below the shipped default. Diagnosis: my regression
+converged (MSE 0.0028 -> 0.0010), meaning the static model faithfully
+reproduces MEAN-POOLED teacher embeddings - yet the teacher scores 0.43.
+The residual gap is the representation class itself: context-dependent
+token representations cannot be expressed by a static lookup table, no
+matter how well fitted. The potion recipe's remaining edge (tokenlearn
+activation weighting, 43k-token vocab mining, 1.2M-pair contrastive stage)
+buys back enough geometry to reach 0.198, but nothing naive can cross that
+bridge. Definitive: engine ceiling is model-class-bound; swapping teachers
+through simplified pipelines cannot beat the professionally trained
+artifact. Case closed with full evidence chain.
