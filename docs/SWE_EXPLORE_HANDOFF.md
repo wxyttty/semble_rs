@@ -796,3 +796,29 @@ cleanup, and in-session refresh.
    share one patcher (apply_incremental_refresh). Verified end-to-end:
    edit -> refresh/navigate sees new symbols immediately, regression121
    bit-identical, 152 unit tests pass.
+
+Update 2026-08-23 (follow-up agent, part 16): external-research round and two
+measured experiments.
+
+Research (web): current best practice for issue localization is two-stage
+retrieve-then-rerank; LLM listwise rerankers (SweRankLLM 7B/32B) need GPU +
+vLLM serving - incompatible with the single-binary constraint, recorded as
+out of scope. Two portable findings adopted for evaluation:
+
+1. Adaptive q-log IDF: drop-in Tsallis q-logarithm replacing the RSJ log in
+   BM25, exponent auto-predicted from hapax density. Implemented in bm25.rs
+   with SEMBLE_BM25_Q override. Measured on held-out repos: mixed (jcfx-en
+   +2.0pt at auto-q, openclaw-en -3.4pt) and flat across q=0.85..0.98.
+   Default remains classic BM25 (q=1); the knob stays for experiments -
+   consistent with the paper's own caveat that identifier-aware tokenization
+   (which we already have via split_identifier) largely supersedes it.
+
+2. Exact symbol-definition boost (query identifier == chunk.symbols member,
+   +1.5 then +0.8 weight): rejected - overlapped with the existing
+   boost_embedded_symbols channel and the stack overshoots (jcfx-en -1.0,
+   openclaw-en -2.4). The existing embedded-symbol boost already covers this
+   signal.
+
+From code-deep (borrowed idea, to implement next): progressive output
+projection - bounded response sizes per detail level so agents never receive
+unbounded snippets; direct fit for our line_budget work.

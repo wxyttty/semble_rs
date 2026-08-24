@@ -97,6 +97,14 @@ pub fn is_symbol_query(query: &str) -> bool {
     SYMBOL_QUERY_RE.is_match(query.trim())
 }
 
+/// CamelCase/camelCase identifiers embedded in a natural-language query.
+pub fn embedded_symbol_names(query: &str) -> Vec<String> {
+    EMBEDDED_SYMBOL_RE
+        .find_iter(query)
+        .map(|m| m.as_str().to_string())
+        .collect()
+}
+
 pub fn apply_query_boost(scores: &mut HashMap<usize, f64>, query: &str, chunks: &[Chunk]) {
     if scores.is_empty() {
         return;

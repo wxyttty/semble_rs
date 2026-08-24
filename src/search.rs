@@ -5,7 +5,7 @@ use ndarray::Array1;
 use crate::bm25::Bm25Index;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
-use crate::ranking::boosting::is_symbol_query;
+use crate::ranking::boosting::{embedded_symbol_names, is_symbol_query};
 use crate::ranking::{
     action_filename_path_scores, aggregate_file_scores, api_intent_path_score, apply_query_boost,
     default_transform_path_score, file_path_scores, file_version_scores, filename_path_scores,
@@ -45,6 +45,8 @@ const FOCUSED_NOVEL_BASE: f64 = 0.3;
 // Exact path mentions in an issue are near-direct evidence; stronger than
 // the fuzzy word-level FILENAME_PATH_WEIGHT family.
 const ISSUE_PATH_WEIGHT: f64 = 1.2;
+// The query names an identifier this chunk declares - the strongest single
+// signal for "where is X defined" questions.
 fn path_score_weight(query: &str) -> f64 {
     let lower = query.to_ascii_lowercase();
     let diagnostic = [

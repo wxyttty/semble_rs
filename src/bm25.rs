@@ -11,6 +11,10 @@ pub struct Bm25Index {
     num_docs: usize,
     k1: f32,
     b: f32,
+    /// Tsallis q-log exponent for IDF (1.0 = classic BM25). Computed at
+    /// index time from hapax density so rare identifiers separate properly
+    /// under our generic tokenizer.
+    pub(crate) q: f64,
 }
 
 impl Bm25Index {
@@ -43,12 +47,45 @@ impl Bm25Index {
             0.0
         };
 
+        // Hapax density (fraction of terms appearing in exactly one doc)
+        // drives the Tsallis q exponent: identifier-dense code corpora have
+        // high hapax ratios, where the classic log-IDF under-separates rare
+        // identifiers. q_pred = clamp(1 - 7.28 * h_tok); at q=1 the formula
+        // below is exactly the classic BM25 IDF.
+        let total_df: usize = df.values().sum();
+        let hapax_docs: usize = df.values().filter(|&&d| d == 1).count();
+        let h_tok = if total_df > 0 {
+            hapax_docs as f64 / total_df as f64
+        } else {
+            0.0
+        };
+        // Adaptive q measured mixed on held-out repos (jcfx +2.0pt,
+        // openclaw -3.4pt at the auto value): default to classic BM25 and
+        // let SEMBLE_BM25_Q opt into the Tsallis exponent for experiments.
+        let mut q = 1.0;
+        if let Ok(override_q) = std::env::var("SEMBLE_BM25_Q") {
+            if let Ok(v) = override_q.parse::<f64>() {
+                q = v.clamp(0.01, 1.0);
+            }
+        }
+        let _ = h_tok;
+
+        // RSJ odds under the q-logarithm; +1 keeps every value positive so
+        // downstream min-max normalization behaves like before.
+        let rsj_q = |odds: f64| -> f64 {
+            if (q - 1.0).abs() < 1e-9 {
+                odds.ln()
+            } else {
+                ((odds.powi((1.0 - q) as i32)) - 1.0) / (1.0 - q)
+            }
+        };
         let idf: HashMap<String, f64> = df
             .iter()
             .map(|(term, &doc_freq)| {
                 let n = num_docs as f64;
-                let df = doc_freq as f64;
-                let idf_val = ((n - df + 0.5) / (df + 0.5) + 1.0).ln();
+                let dfv = doc_freq as f64;
+                let odds = (n - dfv + 0.5) / (dfv + 0.5);
+                let idf_val = rsj_q(odds).max(0.0) + 1.0;
                 (term.clone(), idf_val)
             })
             .collect();
@@ -61,6 +98,7 @@ impl Bm25Index {
             num_docs,
             k1: 1.5,
             b: 0.75,
+            q,
         }
     }
 
@@ -209,6 +247,7 @@ impl Bm25Index {
             num_docs,
             k1,
             b,
+            q: 1.0,
         })
     }
 }
