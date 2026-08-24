@@ -15,6 +15,19 @@ use crate::types::Chunk;
 const MAX_FILE_BYTES: u64 = 1_000_000;
 
 pub(crate) fn enrich_for_bm25_for_cache(chunk: &Chunk) -> String {
+    // Structured header (language / declared symbols / called names), in the
+    // spirit of upstream elastic semantic-code-search-indexer's
+    // `prepareSemanticText`: give BM25 a metadata channel so natural-language
+    // queries can reach chunks whose code implements them even when the
+    // surface tokens differ.
+    // Meta-header injection (lang:/sym:/call: prefixes, elastic
+    // semantic-code-search-indexer style) was measured on jcfx-zh: -0.7pt.
+    // The header dilutes content-term weight without adding matchable signal,
+    // since queries rarely contain "sym:"-style tokens. Kept as documentation;
+    // do not re-enable without a query-side counterpart.
+    let _ = &chunk.symbols;
+    let _ = &chunk.calls;
+
     let path = Path::new(&chunk.file_path);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let dir_parts: Vec<&str> = path

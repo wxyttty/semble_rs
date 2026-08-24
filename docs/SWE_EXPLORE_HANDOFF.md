@@ -843,3 +843,23 @@ navigate references accelerated.
    Verified: references correctly excludes definitions, includes re-export
    barrels; tests relation intersects with test paths; regression121
    bit-identical.
+
+Update 2026-08-23 (follow-up agent, part 19): analyzed elastic
+semantic-code-search-indexer for portables. Its differentiators are
+infrastructure-shaped (Elasticsearch + ELSER serving, queue-based workers,
+git-branch aware dedup) rather than ranking algorithms, so most of it is out
+of scope for a single-binary tool. Two ideas evaluated:
+
+1. Structured metadata header injected into the embedding/BM25 input text
+   (`prepareSemanticText`: language/kind/containerPath headers). Ported as a
+   lang:/sym:/call: prefix on the BM25 document and measured on jcfx-zh:
+   -0.7pt - the header dilutes content-term weight while queries never
+   contain "sym:"-style tokens, so there is no matching counterpart. Reverted;
+   the function body documents the finding.
+2. Per-language tree-sitter query tables (doc-comment association via
+   `function_with_doc` captures) - worth adopting later if doc-comment
+   association proves useful beyond what symbols/calls already cover.
+
+The genuinely portable lesson was architectural: chunk-level structured
+metadata (symbols/calls/bases/container) is valuable when a query-side
+counterpart consumes it - which our navigate API and CJK expansion now do.
