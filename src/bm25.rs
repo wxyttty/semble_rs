@@ -130,6 +130,15 @@ impl Bm25Index {
         scores
     }
 
+    /// Document ids containing `term` (postings lookup, O(1) + list len).
+    /// Terms are the lowercased tokens produced by `tokenize`.
+    pub fn documents_with(&self, term: &str) -> Vec<usize> {
+        self.postings
+            .get(term)
+            .map(|list| list.iter().map(|(id, _)| *id).collect())
+            .unwrap_or_default()
+    }
+
     pub fn num_docs(&self) -> usize {
         self.num_docs
     }

@@ -830,3 +830,16 @@ order is preserved, oversized snippets truncate at the cap, and results that
 no longer fit are dropped whole. Measured on openclaw: full JSON 9.5KB ->
 standard 7.2KB (-24%) -> minimal 3.8KB (-60%). Default remains full; the
 regression121 gate is unaffected (it uses --outline, not --json).
+
+Update 2026-08-23 (follow-up agent, part 18): path-weight sweep concluded and
+navigate references accelerated.
+
+1. Weight sweep (long-query scale 0.4/0.5/0.6/0.7 on openclaw-en + jcfx-en):
+   totals are flat within noise (89.1-89.8 combined). The default stays 0.5;
+   no further tuning headroom exists in this family.
+2. navigate references/tests now use the BM25 postings to narrow candidates
+   before whole-word verification (`Bm25Index::documents_with`), replacing a
+   full-content scan across all chunks. CLI label for references fixed.
+   Verified: references correctly excludes definitions, includes re-export
+   barrels; tests relation intersects with test paths; regression121
+   bit-identical.

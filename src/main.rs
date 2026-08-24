@@ -577,6 +577,7 @@ fn main() {
                         "callers" => "calls",
                         "implementations" => "implements",
                         "tests" => "tests",
+                        "references" => "references",
                         _ => "defines",
                     };
                     println!("{}:{}-{} [{}] {}", c.file_path, c.start_line, c.end_line, rel, symbol);

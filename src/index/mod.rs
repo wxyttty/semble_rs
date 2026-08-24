@@ -572,6 +572,15 @@ impl SembleIndex {
                 None => true,
             }
         };
+        // References/tests scan every chunk's content for a whole-word match;
+        // the BM25 postings narrow the candidate set first so the O(total
+        // content) scan only touches chunks that actually contain the token.
+        let lexical_candidates: Option<std::collections::HashSet<usize>> =
+            if matches!(relation, "references" | "tests") {
+                Some(self.bm25_index.documents_with(&name.to_lowercase()).into_iter().collect())
+            } else {
+                None
+            };
         let mut matched: Vec<usize> = self
             .chunks
             .iter()
@@ -585,9 +594,18 @@ impl SembleIndex {
                     "callers" => chunk.calls.iter().any(|c| c == name),
                     "implementations" => chunk.bases.iter().any(|b| b == name),
                     "tests" => !defining.contains(idx)
+                        && lexical_candidates
+                            .as_ref()
+                            .is_some_and(|set| set.contains(idx))
                         && whole_word(&chunk.content)
                         && is_test_path(&chunk.file_path),
-                    _ => !defining.contains(idx) && whole_word(&chunk.content),
+                    _ => {
+                        !defining.contains(idx)
+                            && lexical_candidates
+                                .as_ref()
+                                .is_some_and(|set| set.contains(idx))
+                            && whole_word(&chunk.content)
+                    }
                 }
             })
             .map(|(idx, _)| idx)
