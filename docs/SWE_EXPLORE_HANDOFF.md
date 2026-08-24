@@ -882,3 +882,24 @@ potion-code-16M-v2 stays. Details:
 If a future upgrade path is wanted, the concrete step is upstream: ask
 model2vec maintainers to support NomicBert reshaping, or distill
 SFR-Embedding-Code-400M_R (standard architecture) once GPU time is available.
+
+Update 2026-08-23 (follow-up agent, part 21): real MTEB CosQA leaderboard data
+pulled from mteb/results (160 models). potion-code-16M-v2 ranks #133 at 0.24 -
+the user's observation was correct, and my earlier "leaderboard models above it
+are all transformers" claim was incomplete. The top of the board: text-embedding-
+005 0.52, gemini-embedding 0.50, LateOn-Code 0.45, embeddinggemma-300m 0.44,
+NightOwl-CodeEmbedding 0.43, gte-modernbert-base 0.42.
+
+Tested the most viable candidate end-to-end: gte-modernbert-base (149M,
+standard architecture) distilled via model2vec distill() -> 75MB static model
+loads fine in semble_rs. Result on held-out evals: jcfx-en 38.7% (vs 41.3%),
+openclaw-en 43.0% (vs 48.0%), jcfx-zh ~parity - i.e. BELOW the default across
+the board.
+
+Root cause of the gap: naive distill() loses the teacher's code-retrieval
+alignment. potion-code-16M-v2 is not a naive distillation - it is tokenlearn-
+finetuned on CornStack with contrastive training (CoIR avg 39.08, hybrid-with-
+BM25 43.36), which is why a 16M model beats a 149M naive distillation.
+Reproducing that pipeline for another teacher is a full training project, not
+a swap. Default model confirmed optimal within practical constraints; recorded
+to prevent re-testing this path.
