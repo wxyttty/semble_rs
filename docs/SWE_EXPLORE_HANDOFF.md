@@ -1148,3 +1148,30 @@ reused in memory (no second parse), sidecars read concurrently via scoped
 threads. openclaw warm 413 -> 373ms (from_path_total; was 870ms three
 rounds ago). Incremental-refresh path regression-tested (1ms patch,
 modified=1, reused rows). CosQA bit-stable 0.2642; 152 tests pass.
+
+Update 2026-08-24 (follow-up agent, part 30): grammar-coverage investigation.
+
+Question posed: would adding markdown/vue/sql/yaml/html/css/json/xml AST
+chunking improve the benchmarks? Measured answer: NO for chunking alone.
+Evidence chain: (1) eval repos' expected-file analysis shows 13/65 jcfx-zh
+tasks (20%) and 9/131 oc-en tasks expect .md/.sql/.yaml/.xml golds - ALL 13
+jcfx special-format tasks currently miss; (2) default CLI scope is Code, so
+Document-category files were not even indexed; (3) re-indexing with
+--content all still yields 0/13 recovery - the golds rank outside top-50;
+(4) the files themselves are indexed and findable (literal "rf_upgrade"
+query returns rf_upgrade.sql at rank 1). Root cause of the misses is
+RANKING, not chunking: Chinese intent queries ("脚本在哪/建表脚本") are
+outcompeted by Java identifiers sharing surface tokens; the NON_CODE_PENALTY
+stack has no docs/config/script intent relaxation (original semble relaxed
+test/example intents similarly).
+
+Actionable follow-up recorded: an artifact-intent ranker (detect
+script/schema/docs/config intent in the query, then relax NON_CODE_PENALTY
+and/or boost matching extensions) could recover up to 13 jcfx-zh tasks -
+the single largest known miss cluster. Higher value than any grammar
+addition.
+
+Landed this round regardless: bench subcommand gained --content; markdown
+heading-section chunking implemented (fence-aware, merges small sections,
+windows oversized) and active whenever .md files are indexed (docs/all
+scope); verified section boundaries respect code fences.

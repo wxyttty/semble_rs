@@ -564,9 +564,54 @@ fn collect_definitions(root: &Node, language: &str, source: &[u8]) -> Vec<(Strin
     found
 }
 
+
+/// Heading-section boundaries for Markdown. Splits at ATX headings (`#`..
+/// `######`) outside fenced code blocks, so a `#` comment inside a ``` fence
+/// never starts a new section. Front matter / preamble before the first
+/// heading attaches to the first section.
+fn markdown_section_boundaries(source: &str) -> Vec<ChunkBoundary> {
+    let mut boundaries = Vec::new();
+    let mut section_start = 0usize;
+    let mut offset = 0usize;
+    let mut in_fence = false;
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+        } else if !in_fence
+            && trimmed.starts_with('#')
+            && trimmed[1..].starts_with(' ')
+            && offset > section_start
+        {
+            boundaries.push(ChunkBoundary {
+                start: section_start,
+                end: offset,
+            });
+            section_start = offset;
+        }
+        offset += line.len();
+    }
+    if section_start < source.len() {
+        boundaries.push(ChunkBoundary {
+            start: section_start,
+            end: source.len(),
+        });
+    }
+    boundaries
+}
+
 pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Vec<Chunk> {
     if source.trim().is_empty() {
         return Vec::new();
+    }
+    // Markdown has no registered tree-sitter grammar here, and the generic
+    // line fallback ignores its structure. Heading sections are the natural
+    // retrieval unit: each section carries one topic's context, while a
+    // single 1500-char window across a long doc dilutes it.
+    if language == Some("markdown") {
+        let boundaries = markdown_section_boundaries(source);
+        let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
+        return assemble_chunks(source, file_path, language, &merged, &[], &[], &[]);
     }
     match language.and_then(|lang| Some((parse_source(source, lang)?, lang))) {
         Some((tree, lang)) => chunk_from_tree_root(source, file_path, language, &tree.root_node(), lang),

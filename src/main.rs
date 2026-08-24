@@ -70,6 +70,9 @@ enum Commands {
         /// Results per query
         #[arg(short = 'k', long = "top-k", default_value = "10")]
         top_k: usize,
+        /// Content scope: code | all | docs
+        #[arg(long)]
+        content: Option<String>,
     },
     /// Search a codebase with keyword/symbol query
     Search {
@@ -621,9 +624,10 @@ fn main() {
             path,
             queries,
             top_k,
+            content,
         } => {
             let index =
-                build_index_scoped(&path, resolve_scope(&None, false), None);
+                build_index_scoped(&path, resolve_scope(&content, false), None);
             let input = std::fs::read_to_string(&queries).unwrap_or_else(|e| {
                 eprintln!("read queries: {e}");
                 process::exit(1);
