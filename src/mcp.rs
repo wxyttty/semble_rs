@@ -355,6 +355,16 @@ pub fn serve_stdio(model: Option<String>, content_scope: crate::file_walker::Con
     // Keep local telemetry from changing the repository root directory mtime
     // after the first index stamp is captured.
     let _ = std::fs::create_dir_all(".semble");
+    // One session id per server process: all searches + feedback from one
+    // agent session chain together in telemetry for offline analysis.
+    crate::telemetry::set_telemetry_session(&format!(
+        "mcp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
     let stdin = io::stdin();
     let mut stdout = io::BufWriter::new(io::stdout());
     let mut state = ServerState::new(model, content_scope);
@@ -386,7 +396,7 @@ pub fn serve_stdio(model: Option<String>, content_scope: crate::file_walker::Con
                     "protocolVersion":"2024-11-05",
                     "capabilities":{"tools":{}},
                     "serverInfo":{"name":"semble_rs","version":env!("CARGO_PKG_VERSION")},
-                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. Workflow: call `search` with a focused English query (preserve exact symbols); each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. Prefer `navigate` for exact symbol facts; use search for natural-language or keyword exploration."
+                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. Workflow: call `search` with a focused English query (preserve exact symbols); each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. Prefer `navigate` for exact symbol facts; use search for natural-language or keyword exploration. For complex questions, issue 2-3 searches with different phrasings (feature terms, error terms, config terms) instead of one overloaded query - each response is fast, and the chains are logged so the best phrasing patterns improve future ranking."
                 }),
             ),
             Some("tools/list") => response(id, json!({"tools":tool_definitions()})),

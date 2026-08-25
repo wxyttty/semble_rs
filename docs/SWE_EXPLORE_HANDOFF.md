@@ -1318,3 +1318,52 @@ sharded (0.355, calibration broken) and small-project (0.905, easy task)
 figures, as expected. The quality gap is model-class; the operational gaps
 (3.6s/query cloud latency, code leaves machine, fragile bulk-sync ceiling
 needing progressive-fill workarounds) remain semble_rs territory.
+
+Update 2026-08-25 (follow-up agent, part 37): multi-round evolution plan
+(web-research-informed: Self-RAG/IRCoT iteration paradigm, multi-query+RRF
+standard practice, agentic-search orchestration model, effort-level routing).
+
+Strategic repositioning: ace-tool single-shot = 3.6s -> 0.3347; semble_rs =
+70ms -> 0.2642. Within a <1s budget semble_rs can run 10+ rounds, so the
+roadmap trades latency budget for quality via orchestrated rounds instead of
+a stronger embedding. PoC already proven: 3-variant RRF fusion = +2.7pt on
+sampled CosQA at negligible cost.
+
+Plan (execution order):
+  P1  Productize L1 in-process multi-query fusion: variant generators
+      (stopword-strip, keyword-tail) inside search_hybrid behind
+      SEMBLE_MULTIQUERY=on (default off); RRF-merge variant rankings with the
+      primary; validate cosqa-100 vs PoC, official jcfx/oc proxies,
+      regression121.
+  P2  MCP instructions update: guide agents to decompose complex questions
+      into 2-3 searches (zero-code L3 enablement).
+  P3  Telemetry chain-linking: session id + sequence on search records and
+      feedback, so multi-round chains become first-class eval units.
+  P4  (experiment, gated) L2 graph round: symbols surfaced in round-1 trigger
+      navigate merges; decide by bench data.
+Status: starting P1.
+
+Update 2026-08-25 (follow-up agent, part 38): multi-round plan execution.
+
+P1 (multi-query fusion, L1): implemented in-process behind
+SEMBLE_MULTIQUERY=on. First cut replicated the client-side PoC by REPLACING
+the primary ranking with RRF votes - measured -3.2pt in-process; the PoC's
+gain was an artifact of fusing file-level final rankings, which does not
+survive chunk-level pre-penalty fusion. Second cut switched to additive
+decaying bonuses on the primary z-scored map: still -0.4pt (noise-level
+negative). VERDICT: keyword-tail/stopword variants carry no new signal for
+CosQA-style short queries; PoC gain was a file-level-fusion artifact.
+Code kept gated OFF as a documented negative result; default path unchanged
+(cosqa 0.2642 bit-stable, jcfx-zh proxy 58/62 consistent). The real
+multi-round gains live at L3 (agent-orchestrated decomposition) and L2
+(graph rounds) - not in-process variant generation for short queries.
+
+P2 done: MCP server instructions now guide agents to split complex questions
+into 2-3 differently-phrased searches instead of one overloaded query.
+
+P3 done: telemetry chain-linking - SearchRecord/FeedbackRecord gained a
+session field (serde-defaulted for legacy lines); serve_stdio sets a unique
+per-process session id so all searches + feedback from one agent session
+form an analyzable chain. CLI records stay under session "default".
+
+154 tests pass; cosqa/jcfx-zh defaults verified regression-free.

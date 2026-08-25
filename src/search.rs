@@ -68,6 +68,49 @@ fn path_score_weight(query: &str) -> f64 {
     }
 }
 
+/// Additive ceiling for a multi-query variant's influence on the primary
+/// z-scored map (z-scores span roughly +/-1 around the mean).
+const MULTIQUERY_BONUS: f64 = 0.35;
+
+/// Natural-language stop words stripped for multi-query variants.
+const MULTIQUERY_STOP: &[&str] = &[
+    "how", "to", "the", "a", "an", "in", "for", "of", "with", "using",
+    "use", "do", "i", "my", "is", "are", "on", "at", "where", "what",
+];
+
+/// Keyword-ish reformulations of the original query. PoC-measured +2.7pt
+/// NDCG@10 on sampled CosQA via 3-way RRF (original + both variants).
+fn query_variants(query: &str) -> Vec<String> {
+    let stripped: Vec<&str> = query
+        .split_whitespace()
+        .filter(|w| !MULTIQUERY_STOP.contains(&w.to_ascii_lowercase().as_str()))
+        .collect();
+    let mut out = Vec::new();
+    if !stripped.is_empty() {
+        out.push(stripped.join(" "));
+        if stripped.len() > 3 {
+            out.push(stripped[stripped.len() - 3..].join(" "));
+        }
+    }
+    out.retain(|v| v != query);
+    out
+}
+
+/// Reciprocal-rank fusion of already-scored candidate maps (one per query
+/// round). Each map contributes one vote per entry: 1/(60+rank+1).
+fn rrf_merge(maps: &[HashMap<usize, f64>]) -> HashMap<usize, f64> {
+    const RRF_K: f64 = 60.0;
+    let mut fused: HashMap<usize, f64> = HashMap::new();
+    for m in maps {
+        let mut ranked: Vec<(usize, f64)> = m.iter().map(|(&i, &v)| (i, v)).collect();
+        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        for (rank, &(idx, _)) in ranked.iter().enumerate() {
+            *fused.entry(idx).or_insert(0.0) += 1.0 / (RRF_K + rank as f64 + 1.0);
+        }
+    }
+    fused
+}
+
 /// Injected artifact candidates enter at this fraction of the current best
 /// score: high enough to reach top-5, low enough to stay behind a strongly
 /// matching code file when the intent term was a false positive.
@@ -844,6 +887,74 @@ pub fn search_hybrid(
         }
         interp
     };
+    // L1 multi-query fusion (SEMBLE_MULTIQUERY=on): score keyword-tail and
+    // stopword-stripped reformulations through the same two channels and add
+    // them as decaying bonuses ON TOP of the primary z-scored map. Replacing
+    // the primary with rank votes (client-side PoC style) lost magnitude
+    // information and measured -3.2pt in-process; additive bonuses keep the
+    // primary intact while letting variants break ties and surface misses.
+    let mut combined: HashMap<usize, f64> =
+        if std::env::var("SEMBLE_MULTIQUERY").ok().as_deref() == Some("on") {
+            let mut variant_maps: Vec<HashMap<usize, f64>> = Vec::new();
+            for variant in query_variants(query) {
+                if variant == query {
+                    continue;
+                }
+                if let Ok(v_emb) = encoder.encode_single(&variant) {
+                    let v_semantic: HashMap<usize, f64> = semantic_index
+                        .query(&v_emb, candidate_count, selector)
+                        .iter()
+                        .map(|&(idx, dist)| (idx, (1.0 - dist) as f64))
+                        .collect();
+                    let v_norm_sem = normalize_scores(&v_semantic);
+                    let v_tokens = expand_query_tokens(&tokenize_query(&variant));
+                    let v_bm25: HashMap<usize, f64> = if v_tokens.is_empty() {
+                        HashMap::new()
+                    } else {
+                        let mask = selector_to_mask(selector, chunks.len());
+                        let raw = bm25_index.get_scores(&v_tokens, mask.as_deref());
+                        raw.iter()
+                            .enumerate()
+                            .filter(|(_, &s)| s > 0.0)
+                            .map(|(i, &s)| (i, s as f64))
+                            .collect()
+                    };
+                    let v_norm_bm25 = normalize_scores(&v_bm25);
+                    let v_norm_semantic = v_norm_sem;
+                    let all_idx: std::collections::HashSet<usize> = v_norm_semantic
+                        .keys()
+                        .chain(v_norm_bm25.keys())
+                        .cloned()
+                        .collect();
+                    let mut v_map: HashMap<usize, f64> = HashMap::new();
+                    for idx in all_idx {
+                        let sem = v_norm_semantic.get(&idx).copied().unwrap_or(0.0);
+                        let bm = v_norm_bm25.get(&idx).copied().unwrap_or(0.0);
+                        v_map.insert(idx, alpha_weight * sem + (1.0 - alpha_weight) * bm);
+                    }
+                    if !v_map.is_empty() {
+                        variant_maps.push(v_map);
+                    }
+                }
+            }
+            // Additive decaying bonus: rank-0 gets +MULTIQUERY_BONUS, decaying
+            // linearly to 0 across the variant's candidate pool. Primary
+            // z-score dynamics stay untouched.
+            for v_map in &variant_maps {
+                let n = v_map.len().max(1);
+                let mut ranked: Vec<(usize, f64)> =
+                    v_map.iter().map(|(&i, &v)| (i, v)).collect();
+                ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                for (rank, (idx, _)) in ranked.iter().enumerate() {
+                    let bonus = MULTIQUERY_BONUS * (1.0 - rank as f64 / n as f64);
+                    *combined.entry(*idx).or_insert(0.0) += bonus;
+                }
+            }
+            combined
+        } else {
+            combined
+        };
+
     // Artifact-intent second pass: weak-evidence artifacts (DDL, configs,
     // docs) often miss the fused candidate pool entirely, so the intent boost
     // in rerank would never see them. When the query asks for an artifact,

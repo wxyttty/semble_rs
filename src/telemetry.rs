@@ -14,6 +14,8 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 struct SearchRecord<'a> {
     kind: &'static str,
     id: String,
+    #[serde(default)]
+    session: String,
     ts: String,
     source: &'a str,
     repo: &'a str,
@@ -33,11 +35,25 @@ struct ResultRecord<'a> {
 
 #[derive(Debug, Serialize)]
 struct FeedbackRecord<'a> {
+    #[serde(default)]
+    session: String,
     kind: &'static str,
     ts: String,
     record_id: &'a str,
     rating: i8,
     note: Option<&'a str>,
+}
+
+static TELEMETRY_SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Tag every record written by this process with one session id, so
+/// multi-round search chains from one agent session can be analyzed as a unit.
+pub fn set_telemetry_session(session: &str) {
+    let _ = TELEMETRY_SESSION.set(session.to_string());
+}
+
+fn telemetry_session() -> String {
+    TELEMETRY_SESSION.get().cloned().unwrap_or_else(|| "default".into())
 }
 
 fn telemetry_path() -> PathBuf {
@@ -92,6 +108,7 @@ pub fn record_search(
     let record = SearchRecord {
         kind: "search",
         id: id.clone(),
+        session: telemetry_session(),
         ts: Utc::now().to_rfc3339(),
         source,
         repo,
@@ -118,6 +135,7 @@ pub fn record_feedback(record_id: &str, rating: i8, note: Option<&str>) -> anyho
     }
     append_json(&FeedbackRecord {
         kind: "feedback",
+        session: telemetry_session(),
         ts: Utc::now().to_rfc3339(),
         record_id,
         rating,
