@@ -1275,3 +1275,20 @@ uploading code to a third party, and hard-fails above ~2k files - disqualifying
 for semble's large-repo/local-first use case but validating that the quality
 headroom is model-class, not pipeline. (3) semble_rs beats original semble
 by +4.6pt on identical terrain, matching repo-eval direction.
+
+Update 2026-08-25 (follow-up agent, part 35): sharded ace-tool full-corpus
+result.
+
+Finnian rejects projects above a ~30s upload budget (~1k files), so full
+CosQA ran as 21 shards x 999 files, fan-out queries, global score merge,
+100 sampled queries:
+
+  ace-tool sharded   NDCG@10 = 0.3547 (67/100)   ~3s/query cloud
+  semble_rs same queries      = 0.2706 (49/100)   ~70ms local
+
+Sharding costs ace-tool most of its edge (0.905 on a 500-file single project
+-> 0.355 sharded): per-shard relevance scores are not cross-calibrated, so
+merged rankings drown in local-maxima noise. Even handicapped it keeps
++8.4pt over semble_rs - the model-class gap again. Operational verdict
+unchanged: small-project quality plays favor ace-tool; large-repo local
+search remains semble_rs territory.
