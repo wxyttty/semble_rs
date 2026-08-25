@@ -1448,3 +1448,18 @@ LateOn-edge recommended behind a contains_cjk gate for English-heavy repos.
 Combined with rs (~70ms first stage), granite rerank lands total ~570ms -
 inside the sub-second budget while beating ace cloud single-shot on CosQA
 (0.3226 vs ace 0.3347 close to parity at 20x speed).
+
+Update 2026-08-25 (follow-up agent, part 41): gomyk student-model bake-off
+(user-directed swap-in for the broken yrrhall uploads).
+
+Tested on jcfx-zh (the discriminator set):
+  gomyk/minilm-student-L6_uniform_distilled      @5 58->42 (-16)  @10 64->70 (+6)
+  gomyk/modernbert-student-L6_uniform_distilled  @5 58->38 (-20)  @10 64->70 (+6)
+  gomyk/gte-student-gte_L6_uniform_distilled     requires trust_remote_code - skipped
+
+All three REJECTED: @5 collapses even though every model gains +6@10 -
+their reordering pushes golds out of the head into the tail. These are
+small personal distills (65-82 downloads) of unknown training data; the
+consistent +6@10 pattern suggests mild ranking diversity, not quality.
+granite-97m-multilingual-r2 remains the sole recommended default reranker;
+LateOn-edge stays gated behind contains_cjk for English-heavy terrain.
