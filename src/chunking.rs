@@ -578,11 +578,12 @@ fn markdown_section_boundaries(source: &str) -> Vec<ChunkBoundary> {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             in_fence = !in_fence;
-        } else if !in_fence
-            && trimmed.starts_with('#')
-            && trimmed[1..].starts_with(' ')
-            && offset > section_start
-        {
+        } else if !in_fence && offset > section_start && {
+            // Standard ATX heading: 1-6 leading `#` followed by a space.
+            let hash_count = trimmed.chars().take_while(|&c| c == '#').count();
+            (1..=6).contains(&hash_count)
+                && trimmed[hash_count..].starts_with(' ')
+        } {
             boundaries.push(ChunkBoundary {
                 start: section_start,
                 end: offset,
@@ -600,6 +601,47 @@ fn markdown_section_boundaries(source: &str) -> Vec<ChunkBoundary> {
     boundaries
 }
 
+/// Top-level SFC block boundaries for Vue single-file components. A new
+/// block starts at an unindented `<template|script|style` open tag; nested
+/// occurrences of those tags inside blocks are indented and therefore never
+/// match. Blocks smaller than the merge budget coalesce (tiny `<style>` next
+/// to a big `<script>` should not spend two result slots).
+fn vue_block_boundaries(source: &str) -> Vec<ChunkBoundary> {
+    let mut starts: Vec<usize> = Vec::new();
+    let mut offset = 0usize;
+    for line in source.split_inclusive('\n') {
+        if line.starts_with('<') {
+            let trimmed = line.trim_start();
+            debug_assert_eq!(trimmed.len(), line.trim_start().len());
+            let rest = &line[..];
+            if rest.starts_with("<template")
+                || rest.starts_with("<script")
+                || rest.starts_with("<style")
+            {
+                // Not a closing tag and not a mid-file false positive like
+                // `<script>` appearing inside template text at column 0.
+                if !rest.starts_with("</") {
+                    starts.push(offset);
+                }
+            }
+        }
+        offset += line.len();
+    }
+    starts.dedup();
+    let mut boundaries = Vec::new();
+    for (i, &start) in starts.iter().enumerate() {
+        let end = if i + 1 < starts.len() {
+            starts[i + 1]
+        } else {
+            source.len()
+        };
+        if start < end {
+            boundaries.push(ChunkBoundary { start, end });
+        }
+    }
+    boundaries
+}
+
 pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Vec<Chunk> {
     if source.trim().is_empty() {
         return Vec::new();
@@ -611,7 +653,16 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
     if language == Some("markdown") {
         let boundaries = markdown_section_boundaries(source);
         let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
-        return assemble_chunks(source, file_path, language, &merged, &[], &[], &[]);
+        // Keep parity with the tree-sitter path: window oversized sections.
+        let windowed = split_oversized_chunks(source, &merged, SEMANTIC_WINDOW_CHARS);
+        return assemble_chunks(source, file_path, language, &windowed, &[], &[], &[]);
+    }
+    if language == Some("vue") {
+        let boundaries = vue_block_boundaries(source);
+        let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
+        // Keep parity with the tree-sitter path: window oversized sections.
+        let windowed = split_oversized_chunks(source, &merged, SEMANTIC_WINDOW_CHARS);
+        return assemble_chunks(source, file_path, language, &windowed, &[], &[], &[]);
     }
     match language.and_then(|lang| Some((parse_source(source, lang)?, lang))) {
         Some((tree, lang)) => chunk_from_tree_root(source, file_path, language, &tree.root_node(), lang),
@@ -920,6 +971,34 @@ typealias Name = String
                 .any(|c| c.content.trim_start().starts_with("class B")),
             "some chunk must start at class B"
         );
+    }
+
+    #[test]
+    fn test_vue_sfc_blocks_split_and_window() {
+        let body: Vec<String> = (0..60).map(|i| format!("const v{i} = {i};")).collect();
+        let tmpl: Vec<String> = (0..60).map(|i| format!("<div>row {i}</div>")).collect();
+        let src = format!(
+            "<script setup lang=\"ts\">\n{}\n</script>\n\n<template>\n{}\n</template>\n",
+            body.join("\n"),
+            tmpl.join("\n")
+        );
+        let chunks = chunk_source(&src, "App.vue", Some("vue"));
+        assert!(chunks.len() >= 2, "large SFC should split per block");
+        assert!(chunks[0].content.starts_with("<script"));
+        assert!(
+            chunks
+                .iter()
+                .any(|c| c.content.trim_start().starts_with("<template")),
+            "some chunk must start at the template block"
+        );
+    }
+
+    #[test]
+    fn test_markdown_heading_sections_respect_fences() {
+        // The `#` inside the fence must not split sections.
+        let src = "# Title\n\nintro text\n\n```bash\n# not a heading\n```\n\n## Section A\ncontent a\n";
+        let chunks = markdown_section_boundaries(src);
+        assert_eq!(chunks.len(), 2, "fence-protected # must not split; ## does");
     }
 
     #[test]

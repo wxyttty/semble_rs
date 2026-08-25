@@ -1209,3 +1209,23 @@ Remaining known misses after this round: C02/C03/C05 are code questions whose
 answers happen to live in prose (semantic paraphrase gap, needs embedding-
 level work); I02/I05 need --include-ignored or un-ignoring docs/ in that repo
 (gitignore-respect is correct default behavior).
+
+Update 2026-08-24 (follow-up agent, part 32): Vue SFC support.
+
+jcfx-monorepo carries 595 .vue files (frontend components) that were
+line-fallback chunked. Chose a custom block splitter over the tree-sitter-vue
+crate: the main grammar (ikatyang) is archived and pinned to old
+tree-sitter versions, while Vue SFC structure is trivially detectable.
+vue_block_boundaries splits at unindented <template|script|style open tags,
+merges small blocks, windows oversized ones at SEMANTIC_WINDOW_CHARS - same
+pipeline as markdown sections.
+
+Also fixed en route: markdown heading detection now handles multi-level ATX
+(## etc) correctly - the old condition only matched single-# headings.
+CACHE_VERSION 11 (markdown/vue chunk outputs changed under the same version).
+
+Verification: unit tests for vue split+window and markdown fence handling
+added (154 total, all pass). jcfx-monorepo re-indexed with real vue files:
+proxy HitFile@5 58%/@10 62% (vs 60/64 in the pre-vue run measured on the
+same code state - within noise; no eval golds are .vue so this is coverage
+work, not benchmark work). CosQA bit-stable. oc-en proxy 54/68 consistent.

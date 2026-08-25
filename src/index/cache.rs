@@ -21,7 +21,7 @@ use crate::types::Chunk;
 // per entry, enabling lazy orphan cleanup (repos that no longer exist).
 // v10: bincode payload + pre-normalized embedding sidecar. Older caches
 // stored unnormalized rows that the warm path would silently misread.
-pub(crate) const CACHE_VERSION: u32 = 10;
+pub(crate) const CACHE_VERSION: u32 = 11;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
