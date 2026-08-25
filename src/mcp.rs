@@ -185,9 +185,10 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "search",
-            "description": "Search a local repository or HTTPS git repository. Write the query in English when repository identifiers/comments are English, preserving exact symbols. Results are one representative chunk per file.",
+            "description": "Search a local repository or HTTPS git repository. Write the query in English when repository identifiers/comments are English, preserving exact symbols. Results are one representative chunk per file. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
             "inputSchema": {"type":"object", "required":["query","repo"], "properties": {
                 "query":{"type":"string"}, "repo":{"type":"string"}, "top_k":{"type":"integer","minimum":1},
+                "content":{"type":"string","enum":["code","docs","all"],"description":"index scope override; default indexes code plus demoted docs/config"},
                 "include_text_files":{"type":"boolean"}
             }}
         },
@@ -210,7 +211,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "telemetry_feedback",
-            "description": "Store a local 0-5 relevance judgement for a prior search record.",
+            "description": "Rate a prior search's usefulness using its record_id: 4-5 = a listed file actually answered the task, 0-1 = results were misleading, 2-3 = partially helpful. Stored locally only; these judgements are the training signal for ranking improvements.",
             "inputSchema": {"type":"object", "required":["record_id","rating"], "properties": {"record_id":{"type":"string"},"rating":{"type":"integer","minimum":0,"maximum":5},"note":{"type":"string"}}}
         }
     ])
@@ -384,7 +385,8 @@ pub fn serve_stdio(model: Option<String>, content_scope: crate::file_walker::Con
                 json!({
                     "protocolVersion":"2024-11-05",
                     "capabilities":{"tools":{}},
-                    "serverInfo":{"name":"semble_rs","version":env!("CARGO_PKG_VERSION")}
+                    "serverInfo":{"name":"semble_rs","version":env!("CARGO_PKG_VERSION")},
+                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. Workflow: call `search` with a focused English query (preserve exact symbols); each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. Prefer `navigate` for exact symbol facts; use search for natural-language or keyword exploration."
                 }),
             ),
             Some("tools/list") => response(id, json!({"tools":tool_definitions()})),

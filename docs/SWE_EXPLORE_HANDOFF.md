@@ -1229,3 +1229,28 @@ added (154 total, all pass). jcfx-monorepo re-indexed with real vue files:
 proxy HitFile@5 58%/@10 62% (vs 60/64 in the pre-vue run measured on the
 same code state - within noise; no eval golds are .vue so this is coverage
 work, not benchmark work). CosQA bit-stable. oc-en proxy 54/68 consistent.
+
+Update 2026-08-25 (follow-up agent, part 33): agent telemetry closed loop +
+pi integration.
+
+The MCP server already returned record_id per search and exposed
+telemetry_feedback (0-5 rating + note, local JSONL only). What was missing
+was agent-facing guidance and wiring:
+
+1. initialize response now carries server instructions telling agents the
+   workflow: search -> use results -> optionally rate via telemetry_feedback
+   (4-5 solved it, 0-1 misleading); judgements stay local and are the ground
+   truth for ranking work.
+2. search tool description explains the record_id feedback loop; schema now
+   documents the content scope override that was previously accepted but
+   undeclared.
+3. pi integration: ~/.pi/agent/mcp.json semble entry switched from uvx
+   Python semble[mcp]==0.5.5 to the Rust binary (`semble_rs mcp`) with
+   SEMBLE_TELEMETRY_PATH pointed at ~/.local/share/semble_rs/telemetry.jsonl
+   so all sessions aggregate into one eval dataset. NOTE: pi caches MCP
+   config at session start - the switch activates on next session.
+
+Verified end-to-end over raw stdio: initialize returns instructions;
+tools/list exposes search/find_related/deps/impact/telemetry_feedback;
+search returns record_id; feedback with that id persists both records to
+telemetry.jsonl.
