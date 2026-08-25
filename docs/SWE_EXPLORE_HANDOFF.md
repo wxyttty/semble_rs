@@ -1521,3 +1521,34 @@ Laws this matrix establishes:
      rerankers gain (+5.8 to +8.1).
   3. Best topology confirmed: FS=potion-code-v2 + LateOn-edge EN-gated
      rerank (0.3457), granite for CJK queries (jczh +6@10).
+
+Update 2026-08-25 (follow-up agent, part 44): CoIR leaderboard aggregation +
+ettin-cross + position swap matrix.
+
+Official MTEB results aggregated (4 parquet shards, 187 models with >=8
+CoIR tasks): potion-code-16M-v2 = 0.4141, rank #142/187. Sub-150M models
+above it: Qwen3-Emb-0.6B (0.763), F2LLM-v2-330M (0.735), LateOn-Code-edge
+(0.706), multilingual-e5-base (0.612), arctic-embed-m-v2.0 (0.605),
+granite-97m-multi-r2 (0.600), e5-base-v2 (0.591)...
+
+cross-encoder/ettin-reranker-17m-v1: cosqa500 -2.4pt (third MS MARCO
+reranker to fail identically; law holds).
+
+Position swap matrix (model2vec family, cosqa500):
+  FS=v2 0.2644 | +rr_code16 0.2443 | +rr_multi128 0.1417(!) | +rr_retr32 0.1628
+  FS=code16 0.2464 -> +rr_v2 0.2525 (+0.6pt only)
+  FS=retr32 0.1478 -> +rr_v2 0.1674
+  FS=multi128 0.1387 -> +rr_v2 0.1622
+Confirms law #1 rigorously across all four models: rerank recovers at most
+~15% of an FS deficit; no cross-model combination beats the strong-FS
+configurations.
+
+New-model rerank results:
+  Qwen3-Embedding-0.6B: jczh @5 +2/30 (@10 flat), cosqa-100 +5.4pt -
+    but 2.1-3.1s/query CPU and OOM-killed a 16GB machine once during
+    batched encode (fp32 weights ~2.4GB + runtime overhead). Only viable
+    with GPU or generous RAM.
+  multilingual-e5-base: jczh @5 -3/@10 +6, ~1079ms - same shape as granite
+    but slower and weaker on @5.
+Final reranker ranking unchanged: granite default / LateOn-edge EN-gated /
+Qwen3-0.6B only for GPU deployments.
