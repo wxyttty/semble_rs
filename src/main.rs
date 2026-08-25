@@ -1010,11 +1010,14 @@ fn print_json(results: &[SearchResult]) {
 
 fn resolve_scope(content: &Option<String>, include_text_files: bool) -> semble::file_walker::ContentScope {
     // Explicit --content wins; the legacy boolean keeps its old meaning.
+    // Default is All: docs/config files enter the index at NON_CODE_PENALTY,
+    // so code queries stay code-biased while artifact-intent queries
+    // ("升级脚本在哪") can surface them via the intent boost in penalties.
     match content.as_deref() {
         Some("code") => semble::file_walker::ContentScope::Code,
         Some("docs") => semble::file_walker::ContentScope::Docs,
         _ if include_text_files => semble::file_walker::ContentScope::All,
-        _ => semble::file_walker::ContentScope::Code,
+        _ => semble::file_walker::ContentScope::All,
     }
 }
 

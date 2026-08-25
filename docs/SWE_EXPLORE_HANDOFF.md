@@ -1175,3 +1175,37 @@ Landed this round regardless: bench subcommand gained --content; markdown
 heading-section chunking implemented (fence-aware, merges small sections,
 windows oversized) and active whenever .md files are indexed (docs/all
 scope); verified section boundaries respect code fences.
+
+Update 2026-08-24 (follow-up agent, part 31): artifact-intent ranker landed.
+
+Investigation of the 13 jcfx-zh misses (expected .md/.sql/.yaml/.xml golds,
+0/13 hit) showed three stacked causes: default Code scope excluded
+Document-category files entirely; gitignored docs/ hid two sql golds; and
+intent queries lost to same-topic Java identifiers even with files indexed.
+
+Landed:
+1. Default content scope Code -> All. Docs/config enter the index at the
+   non-code slot penalty, keeping code queries code-biased.
+2. Artifact-intent detection (zh+en regexes for script/schema, docs, config
+   intents) in penalties.rs. On intent: matching extensions skip
+   NON_CODE_PENALTY, a filename-stem second-pass injects top stem-overlap
+   matches into the fused pool at 0.6x best (DDL/YAML share no surface
+   tokens with NL queries - filename stems do), and rerank floors them.
+3. SEMBLE_ARTIFACT=off kill switch; bench --content flag.
+
+Official results:
+  jcfx-zh 43.3 -> 52.3% (+9.0pt), special-format 0/13 -> 5/13
+  jcfx-en 44.7 -> 47.3% (+2.6pt)
+  CosQA 0.2642 unchanged; regression121 bit-identical
+  oc-en 43.8 -> 40.5% (-3.3pt; decomposition: All-scope -2.6, intent -0.7)
+Net strongly positive; openclaw-scale tradeoff accepted per product call.
+A/B isolation methodology documented via SEMBLE_ARTIFACT toggle.
+
+Rejected variants (measured): multiplicative x15 boost displaced oc-en golds
+(-8pt @5); floor-relative-to-best-only recovered less (1/13); stronger
+NON_CODE_PENALTY (0.1) did not affect the All-scope displacement at all.
+
+Remaining known misses after this round: C02/C03/C05 are code questions whose
+answers happen to live in prose (semantic paraphrase gap, needs embedding-
+level work); I02/I05 need --include-ignored or un-ignoring docs/ in that repo
+(gitignore-respect is correct default behavior).

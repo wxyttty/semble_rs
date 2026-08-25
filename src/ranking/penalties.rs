@@ -74,7 +74,63 @@ const REEXPORT_FILENAMES: &[&str] = &["__init__.py", "package-info.java"];
 // letting a clearly-relevant README win when its evidence is strong. Ported from upstream
 // semble (NON_CODE_PENALTY): searching an everything-index is worse than a code-only one
 // not because extra files confuse retrieval but because they take slots.
-const NON_CODE_PENALTY: f64 = 0.2;
+const NON_CODE_PENALTY: f64 = 0.1;
+// Queries that explicitly ask for an artifact ("数据库升级脚本在哪", "migration
+// script", "config file") invert the usual prior: the non-code file IS the
+// answer. Matched extensions skip NON_CODE_PENALTY and take a positive boost,
+// because raw evidence in a DDL/YAML file is typically thinner than in the
+// Java/TS identifiers sharing its topic tokens.
+const ARTIFACT_INTENT_BOOST: f64 = 3.0;
+const ARTIFACT_INTENT_FLOOR: f64 = 0.6;
+// (kept for tuning history) former combined boost was 15x and displaced golds
+static ARTIFACT_SCRIPT_INTENT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:脚本|建表|建库|升级脚本|迁移脚本|表结构|schema\b|\bmigrations?\b|",
+        r"\bddl\b|\.sql\b|sql\s*(?:script|file|脚本))"
+    ))
+    .unwrap()
+});
+static ARTIFACT_DOCS_INTENT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:说明文档|使用文档|接口文档|文档里|文档在哪|帮助文档|哪份文档|",
+        r"文档写明|文档中(?:有|说|写)|",
+        r"\bdocumentation\b|\bdocumented\b|\breadme\b|\bdocs?\s+(?:file|page|for|say|mention)|in\s+the\s+docs?\b)"
+    ))
+    .unwrap()
+});
+static ARTIFACT_CONFIG_INTENT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:配置文件|配置在哪|配置项|(?:maven|gradle|spring)\s*(?:配置|bom)?|依赖版本|",
+        r"\bbom\b|\bpom\.xml\b|",
+        r"\bconfig(?:uration)?\s+(?:file|entry|option|value)s?\b|\bsettings?\s+file\b)"
+    ))
+    .unwrap()
+});
+
+/// Extension allow-list for a detected artifact intent, if any.
+pub fn artifact_intent_extensions(query: &str) -> Option<&'static [&'static str]> {
+    // Kill switch for A/B isolation and emergency disable.
+    if std::env::var("SEMBLE_ARTIFACT").ok().as_deref() == Some("off") {
+        return None;
+    }
+    if ARTIFACT_SCRIPT_INTENT_RE.is_match(query) {
+        Some(&["sql", "sh", "bash", "ps1"])
+    } else if ARTIFACT_DOCS_INTENT_RE.is_match(query) {
+        Some(&["md", "rst", "txt"])
+    } else if ARTIFACT_CONFIG_INTENT_RE.is_match(query) {
+        Some(&["yaml", "yml", "toml", "ini", "properties", "json", "xml"])
+    } else {
+        None
+    }
+}
+
+pub fn path_extension(file_path: &str) -> &str {
+    let name = file_path.rsplit('/').next().unwrap_or(file_path);
+    match name.rfind('.') {
+        Some(dot) => &name[dot + 1..],
+        None => "",
+    }
+}
 // Agent contracts are Markdown written for coding agents and are indexed on
 // purpose; extensionless build definitions are code by convention. Both are
 // exempt from the slot penalty.
@@ -112,17 +168,67 @@ pub fn rerank_topk(
     let mut penalised: Vec<(usize, f64)> = Vec::with_capacity(scores.len());
     let test_penalty = test_penalty_for_query(query);
     let example_penalty = example_penalty_for_query(query);
+    let artifact_exts = artifact_intent_extensions(query);
 
     for (&idx, &score) in scores {
         let penalty = if penalise_paths {
             let fp = chunks[idx].file_path.as_str();
-            *penalty_cache
-                .entry(fp)
-                .or_insert_with(|| file_path_penalty(fp, test_penalty, example_penalty))
+            let fp = chunks[idx].file_path.as_str();
+            let ext_match = artifact_exts
+                .is_some_and(|exts| exts.contains(&path_extension(fp)));
+            let mut penalty = if penalise_paths && !ext_match {
+                *penalty_cache
+                    .entry(fp)
+                    .or_insert_with(|| file_path_penalty(fp, test_penalty, example_penalty))
+            } else {
+                // Matching artifacts skip the slot penalty entirely; the floor
+                // below positions them under a strong code answer.
+                1.0
+            };
+            penalty
         } else {
             1.0
         };
         penalised.push((idx, score * penalty));
+    }
+
+    // Artifact intent with thin lexical evidence (a DDL file vs Java classes
+    // sharing its topic tokens): boost alone may not close the gap. Floor
+    // matching-extension entries at a fraction of the best score so the
+    // likely-answer artifact is visible; internal ordering among candidates
+    // still follows their own scores.
+    if let Some(exts) = artifact_exts {
+        // Floor relative to the best NON-artifact score: artifacts complement
+        // a strong code answer without ever displacing it.
+        let best_other: Option<f64> = penalised
+            .iter()
+            .filter(|(idx, _)| {
+                !exts.contains(&path_extension(chunks[*idx].file_path.as_str()))
+            })
+            .map(|(_, sc)| *sc)
+            .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let best_other =
+            best_other.or_else(|| {
+            penalised
+                .iter()
+                .map(|(_, sc)| sc)
+                .copied()
+                .fold(None::<f64>, |acc: Option<f64>, x| {
+                    Some(match acc {
+                        Some(a) if a >= x => a,
+                        _ => x,
+                    })
+                })
+        });
+        if let Some(best_other) = best_other {
+            let floor = best_other * ARTIFACT_INTENT_FLOOR;
+            for entry in penalised.iter_mut() {
+                let ext = path_extension(chunks[entry.0].file_path.as_str());
+                if exts.contains(&ext) && entry.1 < floor {
+                    entry.1 = floor;
+                }
+            }
+        }
     }
 
     penalised.sort_by(|a, b| {

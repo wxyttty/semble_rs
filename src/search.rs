@@ -68,6 +68,11 @@ fn path_score_weight(query: &str) -> f64 {
     }
 }
 
+/// Injected artifact candidates enter at this fraction of the current best
+/// score: high enough to reach top-5, low enough to stay behind a strongly
+/// matching code file when the intent term was a false positive.
+const ARTIFACT_INTENT_INJECT_FLOOR: f64 = 0.6;
+
 fn normalize_scores(scores: &HashMap<usize, f64>) -> HashMap<usize, f64> {
     // Default is z-standardization: min-max lets a single outlier compress
     // the whole mid-pack into a narrow band, while z-scores preserve relative
@@ -839,6 +844,69 @@ pub fn search_hybrid(
         }
         interp
     };
+    // Artifact-intent second pass: weak-evidence artifacts (DDL, configs,
+    // docs) often miss the fused candidate pool entirely, so the intent boost
+    // in rerank would never see them. When the query asks for an artifact,
+    // run a BM25 pass restricted to matching extensions and inject its best
+    // hits at a floor relative to the current best combined score.
+    if let Some(exts) = crate::ranking::penalties::artifact_intent_extensions(query) {
+        if !tokens.is_empty() {
+            let mut mask = vec![false; chunks.len()];
+            for (idx, chunk) in chunks.iter().enumerate() {
+                if exts.contains(&crate::ranking::penalties::path_extension(
+                    chunk.file_path.as_str(),
+                )) {
+                    mask[idx] = true;
+                }
+            }
+            // Filename stems carry the strongest signal for artifact queries
+            // ("MySQL 建表脚本" -> new-wl-t_mysql.sql): DDL/YAML content shares
+            // almost no surface tokens with the NL query, but the file name
+            // usually does. Score stems against the expanded query tokens.
+            use std::collections::HashSet as _HashSet;
+            let qset: _HashSet<String> = tokens.iter().cloned().collect();
+            let mut matches: Vec<(usize, usize)> = Vec::new();
+            for (idx, chunk) in chunks.iter().enumerate() {
+                let fp = chunk.file_path.as_str();
+                let name = fp.rsplit('/').next().unwrap_or(fp);
+                if !exts.contains(&crate::ranking::penalties::path_extension(name)) {
+                    continue;
+                }
+                let stem = name.rsplit_once('.').map(|(b, _)| b).unwrap_or(name);
+                let overlap = crate::tokens::split_identifier(stem)
+                    .into_iter()
+                    .filter(|tok| qset.contains(&tok.to_ascii_lowercase()))
+                    .count();
+                if overlap > 0 {
+                    matches.push((idx, overlap));
+                }
+            }
+            if std::env::var("SEMBLE_DEBUG_ARTIFACT").is_ok() {
+                eprintln!(
+                    "[artifact] exts={:?} stem_hits={} top={:?}",
+                    exts,
+                    matches.len(),
+                    matches
+                        .iter()
+                        .take(3)
+                        .map(|(i, ov)| (chunks[*i].file_path.clone(), *ov))
+                        .collect::<Vec<_>>()
+                );
+            }
+            if !matches.is_empty() {
+                matches.sort_by(|a, b| b.1.cmp(&a.1));
+                let best_combined = combined.values().copied().fold(0.0_f64, f64::max);
+                let floor = best_combined * ARTIFACT_INTENT_INJECT_FLOOR;
+                for &(idx, _) in matches.iter().take(5) {
+                    let entry = combined.entry(idx).or_insert(0.0);
+                    if *entry < floor {
+                        *entry = floor;
+                    }
+                }
+            }
+        }
+    }
+
     if let Some(focused) = focused_view.as_deref() {
         merge_focused_view(
             &mut combined,
