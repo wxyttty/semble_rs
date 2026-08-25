@@ -1401,3 +1401,31 @@ This reframes the quality-ceiling conclusion: the ceiling applies to
 FIRST-STAGE static retrieval; a late-interaction RERANK stage sidesteps it
 entirely and is the highest-leverage quality investment identified all
 session (+10.8pt from 17M params / 77ms).
+
+Update 2026-08-25 (follow-up agent, part 39): reranker full validation +
+ms-marco rejection + ONNX port.
+
+CosQA 500 full (LateOn-Code-edge rerank over rs top-30):
+  baseline 0.2644 -> reranked 0.3457 (+8.1pt), ~106ms/query CPU.
+
+Repo evals (HitFile@5/@10):
+  oc-en   56/68 -> 60/66  (+4/-2)
+  jcfx-en 58/62 -> 60/64  (+2/+2)
+  jcfx-zh 58/64 -> 48/54  (-10/-10) REGRESSION - LateOn-edge is English+code
+  trained; MaxSim matching collapses on Chinese queries. Language-gating
+  required at integration (skip rerank when contains_cjk(query) - same
+  branching as ALPHA_NL logic).
+
+cross-encoder/ms-marco-MiniLM-L6-v2 on CosQA 500: 0.2644 -> 0.2407 (-2.4pt)
+REJECTED - trained on general web text, domain-mismatched for code search,
+despite being a strong general reranker.
+
+ONNX port: exported transformer+dense wrapper via legacy torch exporter
+(opset 17, dynamo=False - the new dynamo exporter emits opset-18 Split attrs
+current onnxruntime rejects). Parity vs torch reference: max abs diff 1.9e-06.
+End-to-end NDCG parity: ORT 0.3923 vs ST 0.3959 on 20 queries (17/20 rows
+identical; remainder are rank-boundary flips). Preprocessing requirements
+documented: query prefix "[Q] ", document prefix "[D] ", max_len 256/2048.
+Latency: ORT 126ms vs ST 86ms on M4 - ONNX adds NO speed here; its value is
+dropping the torch runtime for sidecar deployment.
+Scripts committed: scripts/export_lateon_onnx.py, scripts/validate_lateon_onnx.py.
