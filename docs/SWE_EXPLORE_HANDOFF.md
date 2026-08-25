@@ -1254,3 +1254,24 @@ Verified end-to-end over raw stdio: initialize returns instructions;
 tools/list exposes search/find_related/deps/impact/telemetry_feedback;
 search returns record_id; feedback with that id persists both records to
 telemetry.jsonl.
+
+Update 2026-08-25 (follow-up agent, part 34): ace-tool head-to-head.
+
+Ran CosQA through the Finnian cloud service (not-ace-tool-rs MCP, same
+server+token as the pi integration). Full 20k-file corpus fails their batch
+upload (>2000 files rejected); used a 500-file subset containing ALL golds
+plus random distractors - relative comparison valid, absolute numbers easier
+than full-corpus:
+
+  ace-tool (cloud)      NDCG@10 = 0.9047  (488/500)   ~1765ms/query
+  semble_rs (local)     NDCG@10 = 0.7531  (470/500)   ~15-70ms/query
+  original semble 0.5.5  NDCG@10 = 0.7070  (431/500)
+
+Readings: (1) ace-tool delivers +15pt over semble_rs on this subset -
+consistent with a real contextual embedding model (possibly reranked)
+serving from the cloud; it quantifies exactly the static-representation
+ceiling documented in earlier rounds. (2) It costs 20-100x latency, requires
+uploading code to a third party, and hard-fails above ~2k files - disqualifying
+for semble's large-repo/local-first use case but validating that the quality
+headroom is model-class, not pipeline. (3) semble_rs beats original semble
+by +4.6pt on identical terrain, matching repo-eval direction.
