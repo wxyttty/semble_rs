@@ -1292,3 +1292,29 @@ merged rankings drown in local-maxima noise. Even handicapped it keeps
 +8.4pt over semble_rs - the model-class gap again. Operational verdict
 unchanged: small-project quality plays favor ace-tool; large-repo local
 search remains semble_rs territory.
+
+Update 2026-08-25 (follow-up agent, part 36): ace-tool full-corpus CosQA -
+solved via progressive filling (user-intuition-driven fix).
+
+User observations that broke the deadlock: CosQA files are tiny (median
+236B, all 20,604 files = 5.4MB total - same order as their dashboard
+figure), so the wall was per-sync FILE COUNT / upload-budget, not volume;
+and their openclaw usage succeeds because an established index only ever
+syncs small incremental deltas ("多来几次就成功" = deltas fit the budget).
+
+Progressive filling: start from a synced 999-file project, append ~250
+files per round, trigger sync per round (14-30s each). All 20,604 files
+indexed into ONE project in 78 rounds / 13 minutes. Fresh bulk sync of the
+same corpus fails deterministically (30+ attempts, git-repo and new-path
+variants included) - the cap is per-sync-operation.
+
+Full-corpus official numbers (all golds in one calibrated index):
+  ace-tool (cloud)   NDCG@10 = 0.3347  (338/500)   ~3.6s/query
+  semble_rs          NDCG@10 = 0.2642  (227/500)
+  original v0.5.5    NDCG@10 = 0.2196
+
+ace-tool keeps +7pt at full scale with proper indexing - between its
+sharded (0.355, calibration broken) and small-project (0.905, easy task)
+figures, as expected. The quality gap is model-class; the operational gaps
+(3.6s/query cloud latency, code leaves machine, fragile bulk-sync ceiling
+needing progressive-fill workarounds) remain semble_rs territory.
