@@ -1552,3 +1552,26 @@ New-model rerank results:
     but slower and weaker on @5.
 Final reranker ranking unchanged: granite default / LateOn-edge EN-gated /
 Qwen3-0.6B only for GPU deployments.
+
+Update 2026-08-25 (follow-up agent, part 45): voyage-4-nano reranker test.
+
+voyageai/voyage-4-nano: 180M non-embedding + 160M embedding params (Qwen3
+bidirectional backbone), multilingual, 32K context, MRL dims 256-2048,
+Apache 2.0, trust_remote_code required.
+
+  jcfx-zh(30): @5 18->21/30 (+3) @10 flat; ~2823ms/query (512-dim, CPU)
+  cosqa(100):  0.2983 -> 0.3371 (+3.9pt); ~1062ms/query
+
+Verdict: positive on both terrains including Chinese (+3@5 jczh - one of
+only two rerankers with a CJK-positive result alongside granite), but at
+~1-2.8s/query it is 5-6x slower than granite for comparable or smaller
+gains. Ranking within the final recommendation:
+
+  EN-heavy: LateOn-edge (110ms, +8.1pt)
+  CJK/default: granite-97m (~500ms, +6@10 jczh)
+  GPU/larger-budget: voyage-4-nano or Qwen3-0.6B (both +4-6pt class,
+    seconds latency)
+
+Note: voyage-4 series shares one embedding space across sizes - nano could
+serve as local FS while large serves cloud reindex, but that is an API
+product feature, not applicable to semble_rs's local static pipeline.
