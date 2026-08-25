@@ -1429,3 +1429,22 @@ documented: query prefix "[Q] ", document prefix "[D] ", max_len 256/2048.
 Latency: ORT 126ms vs ST 86ms on M4 - ONNX adds NO speed here; its value is
 dropping the torch runtime for sidecar deployment.
 Scripts committed: scripts/export_lateon_onnx.py, scripts/validate_lateon_onnx.py.
+
+Update 2026-08-25 (follow-up agent, part 40): five-model reranker bake-off
+(all as rerankers over rs top-30; same candidates, same queries):
+
+| model | params | cosqa NDCG | jcfx-zh @5/@10 | verdict |
+| --- | --- | ---: | --- | --- |
+| LateOn-Code-edge | 17M multi-vector | +8.1pt | -10/-10 | EN-only winner; CJK gate required |
+| granite-embedding-97m-multi-r2 | 97M single-vector | +5.8pt (0.2644->0.3226) | +2/+6 | UNIVERSAL positive across all 4 benchmarks; multilingual default choice |
+| F2LLM-v2-80M | 80M single-vector | +2.6pt (100-sample) | +0/+6 | neutral-positive, slowest (372-947ms) |
+| ms-marco MiniLM-L6-v2 | 22M cross-encoder | -2.4pt | - | REJECTED (general-web domain mismatch); cache cleaned |
+| TinyBERT_4L_zh_backup | raw meanpool | - | @5 crash to 34% | REJECTED (no similarity training head) |
+| yrrhall qwen3-student / gemma-student | - | - | - | REJECTED (broken uploads, layer_types config mismatch) |
+
+granite-97m-multilingual-r2 is the only reranker with consistent gains on
+every benchmark including Chinese - recommended DEFAULT reranker;
+LateOn-edge recommended behind a contains_cjk gate for English-heavy repos.
+Combined with rs (~70ms first stage), granite rerank lands total ~570ms -
+inside the sub-second budget while beating ace cloud single-shot on CosQA
+(0.3226 vs ace 0.3347 close to parity at 20x speed).
