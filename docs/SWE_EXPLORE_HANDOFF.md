@@ -1463,3 +1463,30 @@ small personal distills (65-82 downloads) of unknown training data; the
 consistent +6@10 pattern suggests mild ranking diversity, not quality.
 granite-97m-multilingual-r2 remains the sole recommended default reranker;
 LateOn-edge stays gated behind contains_cjk for English-heavy terrain.
+
+Update 2026-08-25 (follow-up agent, part 42): first/second-stage swap matrix
+completed.
+
+First-stage swap (model2vec family, cosqa500 NDCG@10, All scope):
+  potion-code-16M-v2 (default) 0.2644
+  potion-retrieval-32M         0.1486
+  potion-multilingual-128M     0.1361
+Code-specialization wins decisively; multilingual/retrieval variants regress
+45%+. First-stage swap: REJECTED, default stays.
+
+Second-stage swap (rerank over rs top-30):
+  granite-97m-multilingual  jczh +2/+6   cosqa +5.8pt   ~500ms
+  LateOn-edge (EN gate)     n/a          cosqa +8.1pt   ~110ms
+  mLateOn (multilingual LI) jczh +3/+0   -              ~1822ms
+  bge-reranker-v2-m3        jczh +3/+6   +3.9pt(100q)   ~5740ms
+mLateOn tested as the Chinese-fix candidate: recovers only +3@5 with ZERO
+@10 gain at 3.7x granite's latency - granite stays the CJK/default reranker.
+mxbai-edge-colbert ONNX variants exist in the lightonai catalog (noted for
+future ONNX-native rerank without torch export).
+
+Final recommended topology:
+  FS: potion-code-16M-v2 (code-specialized, unchallenged)
+  Rerank gate by query language:
+    non-CJK -> LateOn-Code-edge (+8.1pt CosQA)
+    CJK     -> granite-97m-multilingual (+2/+6 jczh)
+  Both fit the sub-second budget; combined quality > ace cloud single-shot.
