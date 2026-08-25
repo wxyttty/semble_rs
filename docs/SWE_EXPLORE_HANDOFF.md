@@ -1367,3 +1367,37 @@ per-process session id so all searches + feedback from one agent session
 form an analyzable chain. CLI records stay under session "default".
 
 154 tests pass; cosqa/jcfx-zh defaults verified regression-free.
+
+Update 2026-08-25 (follow-up agent, part 37b): LateOn-Code reranker -
+the headline result of the model-quality investigation.
+
+User proposed distilling lightonai/LateOn-Code (17M edge variant). Direct
+static distillation is architecturally impossible: it is a MULTI-vector
+ColBERT-style late-interaction model (ModernBERT backbone -> 128-dim
+per-token vectors, MaxSim scoring). Static mean-pooling cannot express
+token-level contextual matching - exactly the representation-class boundary
+proven empirically in part 24.
+
+BUT the model card exposes a rank.rerank() mode, which enables the classic
+two-stage architecture WITHOUT any static compression:
+
+  semble_rs hybrid first-stage (top-30, ~70ms)
+    -> LateOn-Code-edge MaxSim rerank (~77ms CPU, sentence-transformers>=6)
+    -> final ranking
+
+Measured on the SAME 100 sampled queries over full-corpus terrain:
+  rs single-shot            NDCG@10 = 0.2715
+  rs + LateOn-edge rerank   NDCG@10 = 0.3794  (+10.8pt)
+  ace-tool cloud same query = 0.3379
+
+A 17M-parameter LOCAL reranker beats the cloud service by +4.2pt while
+running 45x faster - and closes more than half the gap to LateOn-Code's own
+MTEB figure (edge model CosQA 37.08). Caveats: (1) the model was fine-tuned
+on CosQA train split - some in-domain advantage likely inflates this number;
+(2) rerank ceiling = rs top-30 recall; (3) integration needs a Python/
+ONNX sidecar, breaking pure-Rust until ported.
+
+This reframes the quality-ceiling conclusion: the ceiling applies to
+FIRST-STAGE static retrieval; a late-interaction RERANK stage sidesteps it
+entirely and is the highest-leverage quality investment identified all
+session (+10.8pt from 17M params / 77ms).
