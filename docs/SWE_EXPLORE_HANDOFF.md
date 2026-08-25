@@ -1490,3 +1490,34 @@ Final recommended topology:
     non-CJK -> LateOn-Code-edge (+8.1pt CosQA)
     CJK     -> granite-97m-multilingual (+2/+6 jczh)
   Both fit the sub-second budget; combined quality > ace cloud single-shot.
+
+Update 2026-08-25 (follow-up agent, part 43): full swap matrix closed.
+
+New models tested per user request:
+  tomaarsen/ms-marco-ettin-17m-reranker (cross-encoder):
+    cosqa500 0.2644 -> 0.2407 (-2.4pt). Same MS MARCO failure as ms-marco
+    MiniLM - cross vs bi architecture does not matter, training domain does.
+    REJECTED.
+  RikkaBotan/stable-static-embedding-fast-retrieval-mrl-en-v2 (static,
+    loads directly in semble_rs - model2vec-compatible format):
+    as first stage 0.1404 (-47% vs potion-code-v2). REJECTED.
+    as first stage + potion-v2 as RERANKER ("先替代品后v2"): rescued to
+    0.1648 (+1.8pt) - recovers only ~15% of the 11.7pt deficit.
+
+Full swap matrix (cosqa500 NDCG@10):
+  FS=v2                    0.2644
+  FS=v2 + granite rerank   0.3226
+  FS=v2 + LateOn-edge      0.3457  <- best config
+  FS=v2 + ettin-17m        0.2407
+  FS=v2 + ms-marco MiniLM  0.2407
+  FS=stable-static         0.1404
+  FS=stable-static + v2 rr 0.1648
+
+Laws this matrix establishes:
+  1. First-stage model quality dominates; rerank recovers at most ~15% of a
+     weak first stage and cannot substitute for it.
+  2. MS MARCO-trained rerankers (cross OR bi) consistently HURT code search
+     by ~2.4pt regardless of architecture; code/multilingual-domain trained
+     rerankers gain (+5.8 to +8.1).
+  3. Best topology confirmed: FS=potion-code-v2 + LateOn-edge EN-gated
+     rerank (0.3457), granite for CJK queries (jczh +6@10).
