@@ -1601,3 +1601,15 @@ New optimization direction unlocked by the reranker layer itself:
     the default recommendation; both fit sub-second.
   - telemetry chains + feedback will measure per-query rerank lift, enabling
     adaptive gating later.
+
+Update 2026-08-25 (follow-up agent, part 47): reranker topology simplified
+per product decision - granite dropped (500ms unacceptable).
+
+Final reranker policy:
+  non-CJK queries -> LateOn-Code-edge rerank (~110ms, +8.1pt CosQA)
+  CJK queries     -> no rerank; first-stage BM25+CJK-expansion ordering is
+                     already the best available (LateOn fails on zh, granite
+                     too slow by decision)
+Net effect: English-heavy repos get the +8pt class gains at ~180ms total;
+Chinese-only sessions keep the current 0.2642-class behavior with zero added
+latency. granite/ONNX scripts remain archived for future GPU deployments.
