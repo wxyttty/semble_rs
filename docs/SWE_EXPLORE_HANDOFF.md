@@ -1575,3 +1575,29 @@ gains. Ranking within the final recommendation:
 Note: voyage-4 series shares one embedding space across sizes - nano could
 serve as local FS while large serves cloud reindex, but that is an API
 product feature, not applicable to semble_rs's local static pipeline.
+
+Update 2026-08-25 (follow-up agent, part 46): reranker distillation +
+dual-model cross-rerank experiments.
+
+Q: can the rerankers themselves be distilled to model2vec to keep quality at
+static speed? Tested granite-97m-multilingual (the CJK default reranker):
+
+  granite original transformer as reranker:  jczh @5 +2 @10 +6, ~500ms
+  granite DISTILLED static as reranker:      jczh @5 -14 @10 -12, ~2ms
+
+Distillation destroys reranking value entirely (-14/-12 vs +2/+6): a
+reranker's job is precisely fine-grained contextual discrimination, which is
+the representational capacity static averaging removes. The ~250x speedup is
+worthless when the signal goes negative.
+
+Q: dual-model cross arrangement ("双模互换")? Full matrix:
+  FS=v2 -> granite-dist rerank   n/a (negative signal)
+  FS=granite-dist -> v2 rerank:  0.1670 -> 0.1749 (+0.8pt) vs FS=v2 solo 0.27
+Confirms law #1 a fourth way: a weak first stage cannot be rescued by any
+second stage; ordering matters absolutely.
+
+New optimization direction unlocked by the reranker layer itself:
+  - language-gated two-model routing (EN->LateOn-edge, CJK->granite) is now
+    the default recommendation; both fit sub-second.
+  - telemetry chains + feedback will measure per-query rerank lift, enabling
+    adaptive gating later.
