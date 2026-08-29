@@ -1,0 +1,914 @@
+{
+  "summary": {
+    "label": "oc-en-T7",
+    "queries": 50,
+    "total": 125.5,
+    "pct": 41.8,
+    "top1_hit": 9,
+    "top5_any": 29,
+    "top5_full": 13,
+    "trapped": 1
+  },
+  "rows": [
+    {
+      "id": "A01",
+      "query": "Which file defines the function `buildToolPlan`? What is the options type it accepts called?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.5,
+      "penalty": 0.0,
+      "total": 6.5,
+      "top1_file": "src/tools/planner.ts",
+      "top5_files": [
+        "src/tools/planner.ts",
+        "src/tools/index.ts",
+        "extensions/file-transfer/index.ts",
+        "extensions/qqbot/src/engine/messaging/media-source.ts",
+        "src/tools/types.ts"
+      ]
+    },
+    {
+      "id": "A02",
+      "query": "Where is the current protocol version constant for the openclaw gateway defined? What is its value?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.5,
+      "penalty": 0.0,
+      "total": 4.5,
+      "top1_file": "extensions/cloudflare-ai-gateway/index.ts",
+      "top5_files": [
+        "extensions/cloudflare-ai-gateway/index.ts",
+        "extensions/vercel-ai-gateway/index.ts",
+        "src/commands/doctor-gateway-health.ts",
+        "packages/gateway-protocol/src/version.ts",
+        "apps/macos/Sources/OpenClaw/Constants.swift"
+      ]
+    },
+    {
+      "id": "A03",
+      "query": "What constant is the WebSocket close code returned when the gateway is not yet ready at startup? What is its value?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/web-readability/index.ts",
+      "top5_files": [
+        "extensions/web-readability/index.ts",
+        "extensions/cloudflare-ai-gateway/index.ts",
+        "extensions/vercel-ai-gateway/index.ts",
+        "extensions/discord/src/internal/gateway-close-codes.ts",
+        "ui/src/ui/gateway.ts"
+      ]
+    },
+    {
+      "id": "A04",
+      "query": "What is the factory function that converts a `wait result` into an agent run terminal outcome? Where is it defined?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "src/agents/agent-run-terminal-outcome.ts",
+      "top5_files": [
+        "src/agents/agent-run-terminal-outcome.ts",
+        "src/agents/run-wait.ts",
+        "ui/src/i18n/locales/ar.ts",
+        "src/shared/agent-liveness.ts",
+        "src/gateway/server-methods/agent-wait-dedupe.ts"
+      ]
+    },
+    {
+      "id": "A05",
+      "query": "In the openclaw doctor / repair flow, what is the contract export used by extensions to declare which old config keys have been deprecated? Give the export location of a specific extension.",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "src/commands/doctor-config-flow.ts",
+      "top5_files": [
+        "src/commands/doctor-config-flow.ts",
+        "extensions/copilot/doctor-contract-api.ts",
+        "src/agents/sessions/extensions/index.ts",
+        "src/agents/sessions/tools/ls.ts",
+        "src/flows/doctor-health-conversion-plan.ts"
+      ]
+    },
+    {
+      "id": "B01",
+      "query": "Which files call `buildAgentRunTerminalOutcomeFromWaitResult` defined in `src/agents/agent-run-terminal-outcome.ts`? List all of them.",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "src/agents/agent-run-terminal-outcome.ts",
+      "top5_files": [
+        "src/agents/agent-run-terminal-outcome.ts",
+        "src/agents/run-wait.ts",
+        "ui/src/i18n/locales/ar.ts",
+        "src/agents/subagent-registry-run-manager.ts",
+        "src/gateway/server-methods/agent-wait-dedupe.ts"
+      ]
+    },
+    {
+      "id": "B02",
+      "query": "Which file contains the actual outbound message dispatch function `deliverOutboundPayloads`? Who assembles it into a service at gateway startup via which barrel?",
+      "top1_score": 2,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.5,
+      "penalty": 0.0,
+      "total": 5.5,
+      "top1_file": "src/infra/outbound/deliver.ts",
+      "top5_files": [
+        "src/infra/outbound/deliver.ts",
+        "extensions/qqbot/src/engine/gateway/outbound-dispatch.ts",
+        "src/infra/outbound/payloads.ts",
+        "src/proxy-capture/ca.ts",
+        "src/infra/outbound/deliver-runtime.ts"
+      ]
+    },
+    {
+      "id": "B03",
+      "query": "Which bundled plugin facades call `loadActivatedBundledPluginPublicSurfaceModuleSync` / `loadBundledPluginPublicSurfaceModuleSync`? Give at least 6 call-site files.",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "src/plugin-sdk/facade-runtime.ts",
+      "top5_files": [
+        "src/plugin-sdk/facade-runtime.ts",
+        "src/test-utils/bundled-plugin-public-surface.ts",
+        "src/plugin-sdk/facade-loader.ts",
+        "src/channels/plugins/contracts/test-helpers/bundled-channel-plugin-loader.ts",
+        "src/plugins/bundled-plugin-metadata.ts"
+      ]
+    },
+    {
+      "id": "B04",
+      "query": "How does an openclaw extension import types and helpers from `openclaw/plugin-sdk`? Give a real extension file that imports both the `OpenClawConfig` type and `provider-http` runtime.",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 1.0,
+      "top1_file": "src/config/types.openclaw.ts",
+      "top5_files": [
+        "src/config/types.openclaw.ts",
+        "src/plugin-sdk/index.ts",
+        "src/plugin-sdk/opencode.ts",
+        "extensions/qa-lab/src/lab-server.ts",
+        "src/commands/doctor-gateway-services.ts"
+      ]
+    },
+    {
+      "id": "B05",
+      "query": "The plugin registry entry `loadPluginRegistrySnapshotWithMetadata` is called by which files at the CLI entry point and the doctor command? List the main callers.",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 0.5,
+      "bonus": 0.0,
+      "penalty": 0.5,
+      "total": 1.0,
+      "top1_file": "src/plugins/plugin-registry-snapshot.ts",
+      "top5_files": [
+        "src/plugins/plugin-registry-snapshot.ts",
+        "src/commands/doctor-plugin-registry.ts",
+        "src/cli/plugin-registry-loader.ts",
+        "src/plugins/cli-registry-loader.ts",
+        "src/cli/plugin-registry.ts"
+      ]
+    },
+    {
+      "id": "C01",
+      "query": "What is the responsibility boundary between `src/channels/` and `extensions/<channel>/` in openclaw? Which doc / AGENTS file explicitly specifies this boundary?",
+      "top1_score": 1,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "src/channels/AGENTS.md",
+      "top5_files": [
+        "src/channels/AGENTS.md",
+        "AGENTS.md",
+        "extensions/AGENTS.md",
+        "extensions/qa-channel/index.ts",
+        "src/channels/plugins/contracts/test-helpers/AGENTS.md"
+      ]
+    },
+    {
+      "id": "C02",
+      "query": "How does openclaw distinguish between bundled plugins (internal) and external plugins? Which file lists bundled plugins?",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "extensions/file-transfer/index.ts",
+      "top5_files": [
+        "extensions/file-transfer/index.ts",
+        "src/channels/plugins/index.ts",
+        "src/plugins/externalized-bundled-plugins.ts",
+        "src/plugins/bundled-manifest-contract-plugins.ts",
+        "src/channels/plugins/registry.ts"
+      ]
+    },
+    {
+      "id": "C03",
+      "query": "How does openclaw regulate SQLite vs JSON/JSONL storage selection? Why can't runtime caches or queues write sidecar files?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "src/agents/runtime/index.ts",
+      "top5_files": [
+        "src/agents/runtime/index.ts",
+        "src/plugins/runtime/index.ts",
+        "AGENTS.md",
+        "ui/public/sw.js",
+        "src/agents/cache/agent-cache-store.sqlite.ts"
+      ]
+    },
+    {
+      "id": "C04",
+      "query": "Which core internal directories can plugin / extension code NOT directly import? Conversely, which extension internal directories can core / tests NOT import? Where is this rule?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "AGENTS.md",
+      "top5_files": [
+        "AGENTS.md",
+        "src/plugin-sdk/index.ts",
+        "extensions/AGENTS.md",
+        "packages/markdown-core/src/ir.ts",
+        "ui/src/i18n/locales/id.ts"
+      ]
+    },
+    {
+      "id": "C05",
+      "query": "What responsibilities do the gateway-protocol and plugin-sdk packages carry respectively? What are their physical locations in the repo?",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "extensions/cloudflare-ai-gateway/index.ts",
+      "top5_files": [
+        "extensions/cloudflare-ai-gateway/index.ts",
+        "extensions/vercel-ai-gateway/index.ts",
+        "src/gateway/AGENTS.md",
+        "src/plugin-sdk/index.ts",
+        "ui/src/i18n/locales/pl.ts"
+      ]
+    },
+    {
+      "id": "D01",
+      "query": "What is the main openclaw config file called? Where is it placed by default? How is it simulated in test environments?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/file-transfer/index.ts",
+      "top5_files": [
+        "extensions/file-transfer/index.ts",
+        "extensions/voice-call/api.ts",
+        "extensions/voice-call/src/providers/twilio/api.ts",
+        "extensions/firecrawl/api.ts",
+        "extensions/image-generation-core/api.ts"
+      ]
+    },
+    {
+      "id": "D02",
+      "query": "Where is the top-level config type `OpenClawConfig` defined in core? There is also a same-named type in `packages/memory-host-sdk`; what is the relationship between the two?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 1.0,
+      "top1_file": "extensions/memory-core/index.ts",
+      "top5_files": [
+        "extensions/memory-core/index.ts",
+        "extensions/active-memory/index.ts",
+        "extensions/memory-lancedb/index.ts",
+        "src/plugin-sdk/index.ts",
+        "src/infra/exec-approval-surface.ts"
+      ]
+    },
+    {
+      "id": "D03",
+      "query": "Which env var configures the openclaw gateway token? Which var configures the state directory? List at least two other `OPENCLAW_*` envs.",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 1.0,
+      "top1_file": "src/commands/configure.gateway.ts",
+      "top5_files": [
+        "src/commands/configure.gateway.ts",
+        "src/config/config-env-vars.ts",
+        "src/gateway/env-deprecation.ts",
+        "extensions/browser/src/browser/server.control-server.test-harness.ts",
+        "apps/macos/Sources/OpenClaw/VoicePushToTalk.swift"
+      ]
+    },
+    {
+      "id": "D04",
+      "query": "If a channel plugin wants to import the secret-ref contract (pattern, id validation, etc.) from plugin-sdk, which file should it use?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "src/channels/plugins/contracts/test-helpers/bundled-channel-plugin-loader.ts",
+      "top5_files": [
+        "src/channels/plugins/contracts/test-helpers/bundled-channel-plugin-loader.ts",
+        "src/plugins/channel-plugin-ids.ts",
+        "extensions/qqbot/channel-plugin-api.ts",
+        "src/channels/plugins/contracts/test-helpers/channel-plugin-catalog-contract-suites.ts",
+        "extensions/qa-channel/channel-plugin-api.ts"
+      ]
+    },
+    {
+      "id": "D05",
+      "query": "What is the maximum plugin approval timeout in milliseconds specified by the openclaw protocol layer? Which file is it in?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/qqbot/src/engine/approval/index.ts",
+      "top5_files": [
+        "extensions/qqbot/src/engine/approval/index.ts",
+        "src/plugin-sdk/index.ts",
+        "extensions/file-transfer/index.ts",
+        "ui/src/i18n/locales/pl.ts",
+        "scripts/docs-i18n/tm.go"
+      ]
+    },
+    {
+      "id": "E01",
+      "query": "There are several `memory`-related extensions in openclaw: `memory-core`, `memory-lancedb`, `memory-wiki`, `active-memory`. Explain each one's entry file and responsibility differences.",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "extensions/memory-wiki/src/prompt-section.ts",
+      "top5_files": [
+        "extensions/memory-wiki/src/prompt-section.ts",
+        "extensions/memory-wiki/src/tool.ts",
+        "extensions/memory-core/index.ts",
+        "extensions/memory-lancedb/index.ts",
+        "extensions/memory-core/src/memory-budget.ts"
+      ]
+    },
+    {
+      "id": "E02",
+      "query": "Are `media-core` and `media-generation-core` the same package in openclaw? What does each one carry?",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "src/agents/tools/media-generate-tool-actions-shared.ts",
+      "top5_files": [
+        "src/agents/tools/media-generate-tool-actions-shared.ts",
+        "src/media-generation/runtime-shared.ts",
+        "packages/media-generation-core/src/catalog.ts",
+        "src/agents/tools/media-generate-background-shared.ts",
+        "scripts/lib/extension-package-boundary.ts"
+      ]
+    },
+    {
+      "id": "E03",
+      "query": "How does openclaw handle agent run terminal state normalization (timeout, cancel priority, etc.)? Which file owns this capability, and what is its relationship to `run-wait.ts`?",
+      "top1_score": 1,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "src/agents/run-wait.ts",
+      "top5_files": [
+        "src/agents/run-wait.ts",
+        "src/agents/agent-run-terminal-outcome.ts",
+        "src/gateway/server-methods/agent-wait-dedupe.ts",
+        "extensions/file-transfer/index.ts",
+        "src/cli/gateway-cli/run-command.ts"
+      ]
+    },
+    {
+      "id": "E04",
+      "query": "Does the openclaw repo have `src/plugin-sdk/` and `packages/plugin-sdk/` SDK surfaces? Where is the real SDK internal code? Also, what is `packages/plugin-package-contract`?",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "src/plugin-sdk/AGENTS.md",
+      "top5_files": [
+        "src/plugin-sdk/AGENTS.md",
+        "scripts/lib/extension-package-boundary.ts",
+        "src/plugin-sdk/index.ts",
+        "packages/plugin-package-contract/src/index.ts",
+        "src/plugin-sdk/entrypoints.ts"
+      ]
+    },
+    {
+      "id": "E05",
+      "query": "openclaw has ACP (Agent Client Protocol) code spread across the repo. Tell me which package contains the ACP core library (types / session / runtime errors), and where the core business-side ACP binding runtime is.",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "src/agents/runtime/index.ts",
+      "top5_files": [
+        "src/agents/runtime/index.ts",
+        "src/plugins/runtime/index.ts",
+        "packages/acp-core/src/runtime/error-text.ts",
+        "ui/src/i18n/locales/ar.ts",
+        "src/proxy-capture/ca.ts"
+      ]
+    },
+    {
+      "id": "F01",
+      "query": "What is the `@main` struct of the openclaw iOS app's main entry point called? What is the file path?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/file-transfer/index.ts",
+      "top5_files": [
+        "extensions/file-transfer/index.ts",
+        "extensions/oc-path/src/oc-path/index.ts",
+        "extensions/oc-path/index.ts",
+        "extensions/device-pair/index.ts",
+        "extensions/phone-control/index.ts"
+      ]
+    },
+    {
+      "id": "F02",
+      "query": "Where is the iOS Live Activity widget? Where is the iOS Share Extension?",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "apps/ios/Sources/LiveActivity/LiveActivityManager.swift",
+      "top5_files": [
+        "apps/ios/Sources/LiveActivity/LiveActivityManager.swift",
+        "apps/ios/ActivityWidget/OpenClawLiveActivity.swift",
+        "extensions/qa-lab/src/providers/live-frontier/index.ts",
+        "extensions/device-pair/index.ts",
+        "extensions/phone-control/index.ts"
+      ]
+    },
+    {
+      "id": "F03",
+      "query": "Which Swift files contain the camera capture service and the MLX-based speech synthesizer on the openclaw macOS side?",
+      "top1_score": 1,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "apps/macos/Sources/OpenClaw/TalkMLXSpeechSynthesizer.swift",
+      "top5_files": [
+        "apps/macos/Sources/OpenClaw/TalkMLXSpeechSynthesizer.swift",
+        "apps/macos/Sources/OpenClaw/CameraCaptureService.swift",
+        "extensions/google-meet/index.ts",
+        "apps/macos-mlx-tts/Package.swift",
+        "extensions/msteams/src/sso.ts"
+      ]
+    },
+    {
+      "id": "F04",
+      "query": "What is the executable target name of the standalone Swift package `apps/macos-mlx-tts`? Which Hugging Face repo does it use as the default model?",
+      "top1_score": 2,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "apps/macos-mlx-tts/Package.swift",
+      "top5_files": [
+        "apps/macos-mlx-tts/Package.swift",
+        "extensions/tts-local-cli/index.ts",
+        "extensions/diffs-language-pack/api.ts",
+        "src/model-catalog/index.ts",
+        "packages/speech-core/api.ts"
+      ]
+    },
+    {
+      "id": "F05",
+      "query": "What build system does the openclaw Android project use? What is the source language? What is the current main module name in `apps/android`? Give evidence.",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "apps/android/app/src/main/java/ai/openclaw/app/ui/SettingsSheet.kt",
+      "top5_files": [
+        "apps/android/app/src/main/java/ai/openclaw/app/ui/SettingsSheet.kt",
+        "extensions/diffs-language-pack/index.ts",
+        "apps/android/app/build.gradle.kts",
+        "apps/android/app/src/main/java/ai/openclaw/app/MainViewModel.kt",
+        "apps/android/app/src/main/java/ai/openclaw/app/NotificationForwardingPolicy.kt"
+      ]
+    },
+    {
+      "id": "G01",
+      "query": "The openclaw gateway protocol schema is split across multiple files. List at least 8 schema file names and point out the schema directory location.",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "packages/gateway-protocol/src/schema/protocol-schemas.ts",
+      "top5_files": [
+        "packages/gateway-protocol/src/schema/protocol-schemas.ts",
+        ".agents/skills/openclaw-pr-maintainer/scripts/github-activity.sh",
+        ".github/actions/setup-pnpm-store-cache/ensure-node.sh",
+        "apps/android/scripts/perf-online-benchmark.sh",
+        "apps/android/scripts/perf-startup-benchmark.sh"
+      ]
+    },
+    {
+      "id": "G02",
+      "query": "How does openclaw validate whether an npm package can be installed as an external plugin? Where are the validator function and the required package.json field-paths constant?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.5,
+      "penalty": 0.0,
+      "total": 6.5,
+      "top1_file": "packages/plugin-package-contract/src/index.ts",
+      "top5_files": [
+        "packages/plugin-package-contract/src/index.ts",
+        "src/plugin-sdk/index.ts",
+        "ui/src/i18n/locales/fr.ts",
+        "src/plugins/install.ts",
+        "src/plugins/install-paths.ts"
+      ]
+    },
+    {
+      "id": "G03",
+      "query": "During the openclaw connect phase, `recoveryAdvice` is returned to hint the next step. Where are all possible `nextStep` types for this structure defined?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "ui/src/ui/gateway.ts",
+      "top5_files": [
+        "ui/src/ui/gateway.ts",
+        "apps/shared/OpenClawKit/Sources/OpenClawKit/GatewayConnectionProblem.swift",
+        "packages/gateway-protocol/src/connect-error-details.ts",
+        "packages/gateway-client/src/client.ts",
+        "src/cli/proxy-cli.runtime.ts"
+      ]
+    },
+    {
+      "id": "G04",
+      "query": "In which file is the ACP protocol core error code set `ACP_ERROR_CODES`? What is the runtime error class?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.5,
+      "penalty": 0.0,
+      "total": 4.5,
+      "top1_file": "extensions/file-transfer/index.ts",
+      "top5_files": [
+        "extensions/file-transfer/index.ts",
+        "src/plugins/runtime/index.ts",
+        "src/agents/runtime/index.ts",
+        "packages/acp-core/src/runtime/errors.ts",
+        "ui/src/i18n/locales/fa.ts"
+      ]
+    },
+    {
+      "id": "G05",
+      "query": "After receiving a close code, what mapping does the openclaw client use to give a human-readable hint? Which file in the client library is this table in? Does the protocol layer also separately define the startup-related close code?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/file-transfer/index.ts",
+      "top5_files": [
+        "extensions/file-transfer/index.ts",
+        "src/cli/plugins-authoring-command.ts",
+        "extensions/codex/src/app-server/client.ts",
+        "ui/src/i18n/locales/pl.ts",
+        "src/agents/sessions/tools/ls.ts"
+      ]
+    },
+    {
+      "id": "H01",
+      "query": "What test framework does openclaw use? Where is the root vitest config? Which file is the real vitest project matrix re-exported from?",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "extensions/file-transfer/index.ts",
+      "top5_files": [
+        "extensions/file-transfer/index.ts",
+        "extensions/matrix/index.ts",
+        "extensions/qa-matrix/index.ts",
+        "ui/src/i18n/locales/fr.ts",
+        "vitest.config.ts"
+      ]
+    },
+    {
+      "id": "H02",
+      "query": "Where are the codex-path prompt snapshot fixtures for openclaw tests? Give a telegram-direct scenario codex tool-message fixture path.",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/oc-path/src/oc-path/index.ts",
+      "top5_files": [
+        "extensions/oc-path/src/oc-path/index.ts",
+        "extensions/oc-path/index.ts",
+        "extensions/codex/index.ts",
+        "extensions/codex-supervisor/index.ts",
+        "src/channels/message/index.ts"
+      ]
+    },
+    {
+      "id": "H03",
+      "query": "There is an issue #73706 'message sending session key' fix proof script in the openclaw repo. Where is it? Which production function does it drive?",
+      "top1_score": 2,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "scripts/proof-73706-message-sending-session-key.ts",
+      "top5_files": [
+        "scripts/proof-73706-message-sending-session-key.ts",
+        "src/channels/message/index.ts",
+        "src/channels/message-access/index.ts",
+        "extensions/imessage/src/actions.ts",
+        "apps/android/app/src/main/java/ai/openclaw/app/SessionKey.kt"
+      ]
+    },
+    {
+      "id": "H04",
+      "query": "What is `openclaw-test-instance` in the openclaw test infrastructure? Which directory contains the related helper functions?",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "src/test-utils/openclaw-test-state.ts",
+      "top5_files": [
+        "src/test-utils/openclaw-test-state.ts",
+        "src/agents/openclaw-tools.subagents.test-harness.ts",
+        "src/agents/openclaw-tools.generation.test-support.ts",
+        "src/agents/openclaw-tools.subagents.sessions-spawn.test-harness.ts",
+        "test/helpers/openclaw-test-instance.ts"
+      ]
+    },
+    {
+      "id": "H05",
+      "query": "openclaw slices the vitest run by a project matrix. List at least 6 vitest sub-config files and roughly which domain each covers.",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "ui/src/i18n/locales/de.ts",
+      "top5_files": [
+        "ui/src/i18n/locales/de.ts",
+        "ui/src/i18n/locales/fr.ts",
+        "apps/ios/project.yml",
+        "test/vitest/vitest.boundary.config.ts",
+        "src/infra/vitest-config.test.ts"
+      ]
+    },
+    {
+      "id": "I01",
+      "query": "Which file contains the openclaw top-level state database migration logic? Which files are its test and filesystem parts?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "ui/src/i18n/locales/it.ts",
+      "top5_files": [
+        "ui/src/i18n/locales/it.ts",
+        "src/agents/sessions/tools/ls.ts",
+        "src/gateway/server/tls.ts",
+        "src/state/openclaw-state-db.ts",
+        ".agents/skills/openclaw-pr-maintainer/scripts/github-activity.sh"
+      ]
+    },
+    {
+      "id": "I02",
+      "query": "On the channel extension side, what contract does openclaw doctor `--fix` use to declare which old keys should be deleted/changed? Give the implementation location for a real extension (zalouser).",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/qa-channel/index.ts",
+      "top5_files": [
+        "extensions/qa-channel/index.ts",
+        "extensions/zalouser/index.ts",
+        "src/commands/doctor/cron/index.ts",
+        "packages/plugin-package-contract/src/index.ts",
+        "ui/src/i18n/locales/es.ts"
+      ]
+    },
+    {
+      "id": "I03",
+      "query": "Is the architecture decision to fold 'OpenAI Codex' into `openai` written down anywhere in openclaw? Is there still `openai-codex` legacy path repair code in the repo?",
+      "top1_score": 2,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "AGENTS.md",
+      "top5_files": [
+        "AGENTS.md",
+        "extensions/memory-lancedb/index.ts",
+        "extensions/vllm/index.ts",
+        "extensions/qa-lab/src/providers/mock-openai/index.ts",
+        "src/llm/utils/oauth/index.ts"
+      ]
+    },
+    {
+      "id": "I04",
+      "query": "The openclaw doctor command has dedicated cron repair code. Where are the cron repair plan and payload migration respectively?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 1.0,
+      "top1_file": "src/commands/doctor/cron/index.ts",
+      "top5_files": [
+        "src/commands/doctor/cron/index.ts",
+        "src/infra/command-explainer/index.ts",
+        ".agents/skills/openclaw-pr-maintainer/scripts/github-activity.sh",
+        ".github/actions/setup-pnpm-store-cache/ensure-node.sh",
+        "apps/android/scripts/perf-online-benchmark.sh"
+      ]
+    },
+    {
+      "id": "I05",
+      "query": "openclaw provides extensions for migrating from Claude / Hermes to itself. What are the extension ids? Where are the two extension entry points?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "src/agents/sessions/extensions/index.ts",
+      "top5_files": [
+        "src/agents/sessions/extensions/index.ts",
+        "extensions/migrate-hermes/index.ts",
+        "extensions/migrate-claude/index.ts",
+        "src/channels/ids.ts",
+        "extensions/whatsapp/src/account-ids.ts"
+      ]
+    },
+    {
+      "id": "J01",
+      "query": "What is the default timeout in milliseconds for the openclaw gateway handshake authentication (pre-auth handshake) phase? Which file is the relevant constant in?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/file-transfer/index.ts",
+      "top5_files": [
+        "extensions/file-transfer/index.ts",
+        "extensions/cloudflare-ai-gateway/index.ts",
+        "extensions/vercel-ai-gateway/index.ts",
+        "extensions/vercel-ai-gateway/api.ts",
+        "extensions/cloudflare-ai-gateway/api.ts"
+      ]
+    },
+    {
+      "id": "J02",
+      "query": "What are the default window, lockout duration, and cleanup interval for the openclaw gateway auth rate-limit? Where are they written?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "src/gateway/auth-rate-limit.ts",
+      "top5_files": [
+        "src/gateway/auth-rate-limit.ts",
+        "extensions/cloudflare-ai-gateway/index.ts",
+        "extensions/cloudflare-ai-gateway/api.ts",
+        "extensions/vercel-ai-gateway/api.ts",
+        "extensions/vercel-ai-gateway/index.ts"
+      ]
+    },
+    {
+      "id": "J03",
+      "query": "In openclaw's agent tool loop detection, when the model keeps calling unknown tools, what is the trigger threshold? What is the constant name? Where is it defined?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "src/agents/sessions/tools/index.ts",
+      "top5_files": [
+        "src/agents/sessions/tools/index.ts",
+        "src/model-catalog/index.ts",
+        "extensions/qqbot/src/bridge/tools/index.ts",
+        "src/tools/index.ts",
+        "src/state/openclaw-agent-db.ts"
+      ]
+    },
+    {
+      "id": "J04",
+      "query": "Which shared helper does openclaw agent use to stably stringify objects to ensure prompt cache hits? Which scenarios call it? Give at least 4 call points.",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/msteams/src/sso.ts",
+      "top5_files": [
+        "extensions/msteams/src/sso.ts",
+        "src/agents/agent-tool-definition-adapter.ts",
+        "src/agents/embedded-agent-runner/types.ts",
+        "src/agents/cache/agent-cache-store.ts",
+        "extensions/voice-call/src/providers/shared/call-status.ts"
+      ]
+    },
+    {
+      "id": "J05",
+      "query": "What is the default check interval in openclaw channel health monitoring? What is the default stale-event threshold? Which file?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "extensions/file-transfer/index.ts",
+      "top5_files": [
+        "extensions/file-transfer/index.ts",
+        "extensions/qa-channel/index.ts",
+        "extensions/qa-channel/api.ts",
+        "extensions/whatsapp/api.ts",
+        "extensions/google/api.ts"
+      ]
+    }
+  ]
+}

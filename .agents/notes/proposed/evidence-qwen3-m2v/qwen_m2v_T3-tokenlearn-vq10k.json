@@ -1,0 +1,7898 @@
+{
+  "engine": "rs",
+  "repos": [
+    "axios",
+    "axum",
+    "commons-lang",
+    "gin",
+    "requests",
+    "zod"
+  ],
+  "summary": {
+    "tasks": 121,
+    "ndcg5": 0.9236,
+    "ndcg10": 0.9268,
+    "hit1": 0.8843,
+    "hit5": 0.9917,
+    "hit10": 0.9917,
+    "mrr": 0.9298,
+    "errors": 0,
+    "latency_p50_ms": 196.064,
+    "latency_p95_ms": 281.979,
+    "by_category": {
+      "architecture": {
+        "tasks": 30,
+        "ndcg5": 0.8478,
+        "ndcg10": 0.8608,
+        "hit1": 0.8333,
+        "hit5": 0.9667,
+        "hit10": 0.9667,
+        "mrr": 0.8917
+      },
+      "semantic": {
+        "tasks": 67,
+        "ndcg5": 0.9357,
+        "ndcg10": 0.9357,
+        "hit1": 0.8806,
+        "hit5": 1.0,
+        "hit10": 1.0,
+        "mrr": 0.9291
+      },
+      "symbol": {
+        "tasks": 24,
+        "ndcg5": 0.9846,
+        "ndcg10": 0.9846,
+        "hit1": 0.9583,
+        "hit5": 1.0,
+        "hit10": 1.0,
+        "mrr": 0.9792
+      }
+    },
+    "by_repo": {
+      "axios": {
+        "tasks": 20,
+        "ndcg5": 0.9398,
+        "ndcg10": 0.9501,
+        "hit1": 0.9,
+        "hit5": 1.0,
+        "hit10": 1.0,
+        "mrr": 0.9375
+      },
+      "axum": {
+        "tasks": 20,
+        "ndcg5": 0.9565,
+        "ndcg10": 0.9565,
+        "hit1": 0.9,
+        "hit5": 1.0,
+        "hit10": 1.0,
+        "mrr": 0.9417
+      },
+      "commons-lang": {
+        "tasks": 21,
+        "ndcg5": 0.9164,
+        "ndcg10": 0.9164,
+        "hit1": 0.9048,
+        "hit5": 0.9524,
+        "hit10": 0.9524,
+        "mrr": 0.9286
+      },
+      "gin": {
+        "tasks": 20,
+        "ndcg5": 0.8945,
+        "ndcg10": 0.9037,
+        "hit1": 0.85,
+        "hit5": 1.0,
+        "hit10": 1.0,
+        "mrr": 0.9083
+      },
+      "requests": {
+        "tasks": 20,
+        "ndcg5": 0.9429,
+        "ndcg10": 0.9429,
+        "hit1": 0.9,
+        "hit5": 1.0,
+        "hit10": 1.0,
+        "mrr": 0.95
+      },
+      "zod": {
+        "tasks": 20,
+        "ndcg5": 0.8919,
+        "ndcg10": 0.8919,
+        "hit1": 0.85,
+        "hit5": 1.0,
+        "hit10": 1.0,
+        "mrr": 0.9125
+      }
+    }
+  },
+  "rows": [
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "architecture",
+      "query": "how HTTP sessions manage state and connections",
+      "targets": [
+        {
+          "path": "src/requests/sessions.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 189.347,
+        "results": [
+          {
+            "file_path": "sessions.py",
+            "start_line": 821,
+            "end_line": 834
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 144,
+            "end_line": 157
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 55,
+            "end_line": 62
+          },
+          {
+            "file_path": "cookies.py",
+            "start_line": 176,
+            "end_line": 191
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 107,
+            "end_line": 126
+          },
+          {
+            "file_path": "__init__.py",
+            "start_line": 173,
+            "end_line": 184
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 687,
+            "end_line": 703
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "semantic",
+      "query": "authentication mechanisms and credential handling",
+      "targets": [
+        {
+          "path": "src/requests/auth.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 185.871,
+        "results": [
+          {
+            "file_path": "auth.py",
+            "start_line": 241,
+            "end_line": 261
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 278,
+            "end_line": 294
+          },
+          {
+            "file_path": "status_codes.py",
+            "start_line": 48,
+            "end_line": 68
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 404,
+            "end_line": 418
+          },
+          {
+            "file_path": "exceptions.py",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "utils.py",
+            "start_line": 994,
+            "end_line": 1021
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 588,
+            "end_line": 610
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "semantic",
+      "query": "transport adapters and connection pooling",
+      "targets": [
+        {
+          "path": "src/requests/adapters.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 185.679,
+        "results": [
+          {
+            "file_path": "adapters.py",
+            "start_line": 144,
+            "end_line": 157
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 356,
+            "end_line": 391
+          },
+          {
+            "file_path": "exceptions.py",
+            "start_line": 49,
+            "end_line": 72
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "semantic",
+      "query": "cookie storage and persistence",
+      "targets": [
+        {
+          "path": "src/requests/cookies.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 186.564,
+        "results": [
+          {
+            "file_path": "cookies.py",
+            "start_line": 542,
+            "end_line": 562
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 356,
+            "end_line": 391
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 626,
+            "end_line": 642
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 107,
+            "end_line": 126
+          },
+          {
+            "file_path": "utils.py",
+            "start_line": 448,
+            "end_line": 468
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "architecture",
+      "query": "how redirects are followed",
+      "targets": [
+        {
+          "path": "src/requests/sessions.py"
+        },
+        {
+          "path": "src/requests/models.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 188.076,
+        "results": [
+          {
+            "file_path": "sessions.py",
+            "start_line": 107,
+            "end_line": 119
+          },
+          {
+            "file_path": "utils.py",
+            "start_line": 623,
+            "end_line": 647
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 925,
+            "end_line": 947
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 261,
+            "end_line": 278
+          },
+          {
+            "file_path": "exceptions.py",
+            "start_line": 101,
+            "end_line": 128
+          },
+          {
+            "file_path": "_internal_utils.py",
+            "start_line": 1,
+            "end_line": 26
+          }
+        ],
+        "ranks": [
+          1,
+          3
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.9197207891481876,
+        "ndcg10": 0.9197207891481876,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "semantic",
+      "query": "error and exception types",
+      "targets": [
+        {
+          "path": "src/requests/exceptions.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 186.82,
+        "results": [
+          {
+            "file_path": "exceptions.py",
+            "start_line": 49,
+            "end_line": 72
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 1,
+            "end_line": 29
+          },
+          {
+            "file_path": "utils.py",
+            "start_line": 1068,
+            "end_line": 1084
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 1,
+            "end_line": 28
+          },
+          {
+            "file_path": "__init__.py",
+            "start_line": 141,
+            "end_line": 173
+          },
+          {
+            "file_path": "compat.py",
+            "start_line": 1,
+            "end_line": 33
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "semantic",
+      "query": "request and response model internals",
+      "targets": [
+        {
+          "path": "src/requests/models.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 187.895,
+        "results": [
+          {
+            "file_path": "models.py",
+            "start_line": 315,
+            "end_line": 339
+          },
+          {
+            "file_path": "cookies.py",
+            "start_line": 127,
+            "end_line": 140
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 338,
+            "end_line": 355
+          },
+          {
+            "file_path": "exceptions.py",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 152,
+            "end_line": 158
+          },
+          {
+            "file_path": "_internal_utils.py",
+            "start_line": 26,
+            "end_line": 39
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 504,
+            "end_line": 528
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 241,
+            "end_line": 261
+          },
+          {
+            "file_path": "status_codes.py",
+            "start_line": 85,
+            "end_line": 102
+          },
+          {
+            "file_path": "utils.py",
+            "start_line": 1068,
+            "end_line": 1084
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "semantic",
+      "query": "SSL certificate verification",
+      "targets": [
+        {
+          "path": "src/requests/adapters.py"
+        },
+        {
+          "path": "src/requests/certs.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 186.414,
+        "results": [
+          {
+            "file_path": "sessions.py",
+            "start_line": 409,
+            "end_line": 424
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 282,
+            "end_line": 297
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 39,
+            "end_line": 55
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 588,
+            "end_line": 610
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 95,
+            "end_line": 107
+          }
+        ],
+        "ranks": [
+          2
+        ],
+        "best_rank": 2,
+        "ndcg5": 0.38685280723454163,
+        "ndcg10": 0.38685280723454163,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "semantic",
+      "query": "event hooks system",
+      "targets": [
+        {
+          "path": "src/requests/hooks.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 184.953,
+        "results": [
+          {
+            "file_path": "hooks.py",
+            "start_line": 1,
+            "end_line": 35
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 208,
+            "end_line": 232
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 92,
+            "end_line": 107
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "semantic",
+      "query": "utility functions for encoding and headers",
+      "targets": [
+        {
+          "path": "src/requests/utils.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 185.38,
+        "results": [
+          {
+            "file_path": "utils.py",
+            "start_line": 1,
+            "end_line": 38
+          },
+          {
+            "file_path": "_internal_utils.py",
+            "start_line": 26,
+            "end_line": 39
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 906,
+            "end_line": 925
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 119,
+            "end_line": 132
+          },
+          {
+            "file_path": "cookies.py",
+            "start_line": 53,
+            "end_line": 76
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 1,
+            "end_line": 31
+          },
+          {
+            "file_path": "structures.py",
+            "start_line": 27,
+            "end_line": 48
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 23,
+            "end_line": 29
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "architecture",
+      "query": "how a PreparedRequest is built from user-supplied arguments",
+      "targets": [
+        {
+          "path": "src/requests/models.py"
+        },
+        {
+          "path": "src/requests/sessions.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 236.749,
+        "results": [
+          {
+            "file_path": "models.py",
+            "start_line": 315,
+            "end_line": 339
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 562,
+            "end_line": 580
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 666,
+            "end_line": 685
+          },
+          {
+            "file_path": "__init__.py",
+            "start_line": 173,
+            "end_line": 184
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 85,
+            "end_line": 103
+          }
+        ],
+        "ranks": [
+          1,
+          3
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.9197207891481876,
+        "ndcg10": 0.9197207891481876,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "architecture",
+      "query": "how digest authentication implements the challenge-response handshake",
+      "targets": [
+        {
+          "path": "src/requests/auth.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 186.006,
+        "results": [
+          {
+            "file_path": "auth.py",
+            "start_line": 241,
+            "end_line": 261
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 1,
+            "end_line": 23
+          },
+          {
+            "file_path": "cookies.py",
+            "start_line": 127,
+            "end_line": 140
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 107,
+            "end_line": 119
+          },
+          {
+            "file_path": "exceptions.py",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 580,
+            "end_line": 599
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 362,
+            "end_line": 386
+          },
+          {
+            "file_path": "utils.py",
+            "start_line": 1068,
+            "end_line": 1084
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "architecture",
+      "query": "how response encoding is detected from headers and content",
+      "targets": [
+        {
+          "path": "src/requests/utils.py"
+        },
+        {
+          "path": "src/requests/models.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 186.165,
+        "results": [
+          {
+            "file_path": "utils.py",
+            "start_line": 578,
+            "end_line": 607
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 906,
+            "end_line": 925
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 355,
+            "end_line": 377
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 107,
+            "end_line": 119
+          },
+          {
+            "file_path": "cookies.py",
+            "start_line": 103,
+            "end_line": 127
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 241,
+            "end_line": 261
+          },
+          {
+            "file_path": "exceptions.py",
+            "start_line": 101,
+            "end_line": 128
+          },
+          {
+            "file_path": "structures.py",
+            "start_line": 27,
+            "end_line": 48
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 39,
+            "end_line": 55
+          }
+        ],
+        "ranks": [
+          1,
+          2
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "architecture",
+      "query": "how proxy settings are read from environment variables",
+      "targets": [
+        {
+          "path": "src/requests/utils.py"
+        },
+        {
+          "path": "src/requests/sessions.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 192.495,
+        "results": [
+          {
+            "file_path": "sessions.py",
+            "start_line": 744,
+            "end_line": 767
+          },
+          {
+            "file_path": "utils.py",
+            "start_line": 851,
+            "end_line": 869
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 244,
+            "end_line": 260
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 95,
+            "end_line": 107
+          }
+        ],
+        "ranks": [
+          2,
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "architecture",
+      "query": "how connection keep-alive and pooling limits are configured",
+      "targets": [
+        {
+          "path": "src/requests/adapters.py"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 185.397,
+        "results": [
+          {
+            "file_path": "sessions.py",
+            "start_line": 356,
+            "end_line": 391
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 144,
+            "end_line": 157
+          },
+          {
+            "file_path": "exceptions.py",
+            "start_line": 72,
+            "end_line": 101
+          },
+          {
+            "file_path": "utils.py",
+            "start_line": 869,
+            "end_line": 901
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 29,
+            "end_line": 39
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 449,
+            "end_line": 466
+          },
+          {
+            "file_path": "cookies.py",
+            "start_line": 30,
+            "end_line": 53
+          },
+          {
+            "file_path": "auth.py",
+            "start_line": 95,
+            "end_line": 107
+          },
+          {
+            "file_path": "structures.py",
+            "start_line": 27,
+            "end_line": 48
+          },
+          {
+            "file_path": "status_codes.py",
+            "start_line": 85,
+            "end_line": 102
+          }
+        ],
+        "ranks": [
+          2
+        ],
+        "best_rank": 2,
+        "ndcg5": 0.6309297535714575,
+        "ndcg10": 0.6309297535714575,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "symbol",
+      "query": "Session",
+      "targets": [
+        {
+          "path": "src/requests/sessions.py",
+          "start_line": 356,
+          "end_line": 394
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 183.764,
+        "results": [
+          {
+            "file_path": "sessions.py",
+            "start_line": 356,
+            "end_line": 391
+          },
+          {
+            "file_path": "__init__.py",
+            "start_line": 173,
+            "end_line": 184
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 55,
+            "end_line": 62
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "symbol",
+      "query": "HTTPDigestAuth",
+      "targets": [
+        {
+          "path": "src/requests/auth.py",
+          "start_line": 107,
+          "end_line": 136
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 185.817,
+        "results": [
+          {
+            "file_path": "auth.py",
+            "start_line": 107,
+            "end_line": 126
+          },
+          {
+            "file_path": "models.py",
+            "start_line": 588,
+            "end_line": 610
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "symbol",
+      "query": "PreparedRequest",
+      "targets": [
+        {
+          "path": "src/requests/models.py",
+          "start_line": 315,
+          "end_line": 364
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 189.174,
+        "results": [
+          {
+            "file_path": "models.py",
+            "start_line": 315,
+            "end_line": 339
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 580,
+            "end_line": 599
+          },
+          {
+            "file_path": "__init__.py",
+            "start_line": 173,
+            "end_line": 184
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 461,
+            "end_line": 481
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "symbol",
+      "query": "HTTPAdapter",
+      "targets": [
+        {
+          "path": "src/requests/adapters.py",
+          "start_line": 144,
+          "end_line": 192
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 190.143,
+        "results": [
+          {
+            "file_path": "adapters.py",
+            "start_line": 144,
+            "end_line": 157
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 440,
+            "end_line": 461
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "requests",
+      "language": "python",
+      "category": "symbol",
+      "query": "Response",
+      "targets": [
+        {
+          "path": "src/requests/models.py",
+          "start_line": 642,
+          "end_line": 691
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 185.125,
+        "results": [
+          {
+            "file_path": "models.py",
+            "start_line": 642,
+            "end_line": 670
+          },
+          {
+            "file_path": "adapters.py",
+            "start_line": 338,
+            "end_line": 355
+          },
+          {
+            "file_path": "api.py",
+            "start_line": 152,
+            "end_line": 158
+          },
+          {
+            "file_path": "cookies.py",
+            "start_line": 127,
+            "end_line": 140
+          },
+          {
+            "file_path": "exceptions.py",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "__init__.py",
+            "start_line": 173,
+            "end_line": 184
+          },
+          {
+            "file_path": "sessions.py",
+            "start_line": 591,
+            "end_line": 614
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "architecture",
+      "query": "how axum Handler trait dispatches requests to async handler functions",
+      "targets": [
+        {
+          "path": "axum/src/handler/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 198.043,
+        "results": [
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "handler/service.rs",
+            "start_line": 28,
+            "end_line": 57
+          },
+          {
+            "file_path": "routing/method_routing.rs",
+            "start_line": 466,
+            "end_line": 504
+          },
+          {
+            "file_path": "handler/future.rs",
+            "start_line": 27,
+            "end_line": 53
+          },
+          {
+            "file_path": "middleware/map_request.rs",
+            "start_line": 31,
+            "end_line": 57
+          },
+          {
+            "file_path": "middleware/response_axum_body.rs",
+            "start_line": 1,
+            "end_line": 30
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "Router path_router implementation for storing and matching routes",
+      "targets": [
+        {
+          "path": "axum/src/routing/path_router.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 196.038,
+        "results": [
+          {
+            "file_path": "routing/path_router.rs",
+            "start_line": 153,
+            "end_line": 174
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 53,
+            "end_line": 84
+          },
+          {
+            "file_path": "routing/mod.rs",
+            "start_line": 154,
+            "end_line": 177
+          },
+          {
+            "file_path": "extract/matched_path.rs",
+            "start_line": 172,
+            "end_line": 197
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "architecture",
+      "query": "how extractors implement FromRequest and FromRequestParts",
+      "targets": [
+        {
+          "path": "axum/src/extract/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 332.338,
+        "results": [
+          {
+            "file_path": "extract/mod.rs",
+            "start_line": 1,
+            "end_line": 38
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "middleware/from_extractor.rs",
+            "start_line": 25,
+            "end_line": 50
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 62,
+            "end_line": 88
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 42,
+            "end_line": 59
+          },
+          {
+            "file_path": "middleware/map_request.rs",
+            "start_line": 142,
+            "end_line": 159
+          },
+          {
+            "file_path": "error_handling/mod.rs",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "extract/state.rs",
+            "start_line": 1,
+            "end_line": 21
+          },
+          {
+            "file_path": "extract/multipart.rs",
+            "start_line": 63,
+            "end_line": 88
+          },
+          {
+            "file_path": "extract/raw_query.rs",
+            "start_line": 1,
+            "end_line": 33
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "Path extractor for capturing URL path parameters",
+      "targets": [
+        {
+          "path": "axum/src/extract/path/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 189.87,
+        "results": [
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 152,
+            "end_line": 171
+          },
+          {
+            "file_path": "extract/path/de.rs",
+            "start_line": 715,
+            "end_line": 737
+          },
+          {
+            "file_path": "extract/rejection.rs",
+            "start_line": 154,
+            "end_line": 173
+          },
+          {
+            "file_path": "extract/matched_path.rs",
+            "start_line": 101,
+            "end_line": 120
+          },
+          {
+            "file_path": "extract/nested_path.rs",
+            "start_line": 32,
+            "end_line": 60
+          },
+          {
+            "file_path": "routing/path_router.rs",
+            "start_line": 36,
+            "end_line": 49
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 62,
+            "end_line": 88
+          },
+          {
+            "file_path": "routing/url_params.rs",
+            "start_line": 33,
+            "end_line": 48
+          },
+          {
+            "file_path": "extract/original_uri.rs",
+            "start_line": 52,
+            "end_line": 68
+          },
+          {
+            "file_path": "routing/strip_prefix.rs",
+            "start_line": 146,
+            "end_line": 162
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "State extractor for sharing application state across handlers",
+      "targets": [
+        {
+          "path": "axum/src/extract/state.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 191.967,
+        "results": [
+          {
+            "file_path": "extract/state.rs",
+            "start_line": 1,
+            "end_line": 21
+          },
+          {
+            "file_path": "middleware/from_extractor.rs",
+            "start_line": 76,
+            "end_line": 96
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 134,
+            "end_line": 158
+          },
+          {
+            "file_path": "handler/service.rs",
+            "start_line": 28,
+            "end_line": 57
+          },
+          {
+            "file_path": "extension.rs",
+            "start_line": 1,
+            "end_line": 33
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 187,
+            "end_line": 207
+          },
+          {
+            "file_path": "test_helpers/counting_cloneable_state.rs",
+            "start_line": 1,
+            "end_line": 36
+          },
+          {
+            "file_path": "extract/ws.rs",
+            "start_line": 30,
+            "end_line": 63
+          },
+          {
+            "file_path": "handler/future.rs",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "extract/raw_form.rs",
+            "start_line": 34,
+            "end_line": 56
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "Json extractor and response for deserializing and serializing JSON bodies",
+      "targets": [
+        {
+          "path": "axum/src/json.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 193.539,
+        "results": [
+          {
+            "file_path": "json.rs",
+            "start_line": 1,
+            "end_line": 19
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 88,
+            "end_line": 112
+          },
+          {
+            "file_path": "extract/rejection.rs",
+            "start_line": 22,
+            "end_line": 32
+          },
+          {
+            "file_path": "response/mod.rs",
+            "start_line": 403,
+            "end_line": 431
+          },
+          {
+            "file_path": "response/sse.rs",
+            "start_line": 243,
+            "end_line": 263
+          },
+          {
+            "file_path": "response/redirect.rs",
+            "start_line": 87,
+            "end_line": 97
+          },
+          {
+            "file_path": "middleware/from_extractor.rs",
+            "start_line": 25,
+            "end_line": 50
+          },
+          {
+            "file_path": "middleware/map_response.rs",
+            "start_line": 32,
+            "end_line": 59
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 453,
+            "end_line": 476
+          },
+          {
+            "file_path": "form.rs",
+            "start_line": 1,
+            "end_line": 20
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "architecture",
+      "query": "how IntoResponse converts handler return values to HTTP responses",
+      "targets": [
+        {
+          "path": "axum/src/response/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 266.372,
+        "results": [
+          {
+            "file_path": "response/mod.rs",
+            "start_line": 87,
+            "end_line": 111
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 88,
+            "end_line": 112
+          },
+          {
+            "file_path": "response/redirect.rs",
+            "start_line": 87,
+            "end_line": 97
+          },
+          {
+            "file_path": "response/sse.rs",
+            "start_line": 58,
+            "end_line": 83
+          },
+          {
+            "file_path": "routing/mod.rs",
+            "start_line": 1,
+            "end_line": 32
+          },
+          {
+            "file_path": "error_handling/mod.rs",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "middleware/map_response.rs",
+            "start_line": 59,
+            "end_line": 87
+          },
+          {
+            "file_path": "handler/service.rs",
+            "start_line": 28,
+            "end_line": 57
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "from_fn middleware for wrapping handlers with async functions",
+      "targets": [
+        {
+          "path": "axum/src/middleware/from_fn.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 191.018,
+        "results": [
+          {
+            "file_path": "middleware/from_fn.rs",
+            "start_line": 215,
+            "end_line": 242
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "middleware/from_extractor.rs",
+            "start_line": 25,
+            "end_line": 50
+          },
+          {
+            "file_path": "middleware/mod.rs",
+            "start_line": 1,
+            "end_line": 24
+          },
+          {
+            "file_path": "middleware/map_request.rs",
+            "start_line": 116,
+            "end_line": 142
+          },
+          {
+            "file_path": "middleware/map_response.rs",
+            "start_line": 87,
+            "end_line": 115
+          },
+          {
+            "file_path": "handler/service.rs",
+            "start_line": 146,
+            "end_line": 165
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 62,
+            "end_line": 88
+          },
+          {
+            "file_path": "extract/state.rs",
+            "start_line": 1,
+            "end_line": 21
+          },
+          {
+            "file_path": "handler/future.rs",
+            "start_line": 1,
+            "end_line": 27
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "error handling and how errors are converted to responses",
+      "targets": [
+        {
+          "path": "axum/src/error_handling/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 191.266,
+        "results": [
+          {
+            "file_path": "error_handling/mod.rs",
+            "start_line": 58,
+            "end_line": 90
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 134,
+            "end_line": 158
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 25,
+            "end_line": 42
+          },
+          {
+            "file_path": "service_ext.rs",
+            "start_line": 36,
+            "end_line": 47
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 328,
+            "end_line": 348
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "architecture",
+      "query": "how axum nests routers and merges router trees",
+      "targets": [
+        {
+          "path": "axum/src/routing/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 190.409,
+        "results": [
+          {
+            "file_path": "routing/mod.rs",
+            "start_line": 379,
+            "end_line": 394
+          },
+          {
+            "file_path": "routing/path_router.rs",
+            "start_line": 174,
+            "end_line": 196
+          },
+          {
+            "file_path": "routing/route.rs",
+            "start_line": 1,
+            "end_line": 31
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 39,
+            "end_line": 62
+          },
+          {
+            "file_path": "extract/state.rs",
+            "start_line": 66,
+            "end_line": 94
+          },
+          {
+            "file_path": "serve/mod.rs",
+            "start_line": 128,
+            "end_line": 155
+          },
+          {
+            "file_path": "routing/method_routing.rs",
+            "start_line": 466,
+            "end_line": 504
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 53,
+            "end_line": 84
+          },
+          {
+            "file_path": "extract/nested_path.rs",
+            "start_line": 1,
+            "end_line": 32
+          },
+          {
+            "file_path": "routing/tests/merge.rs",
+            "start_line": 293,
+            "end_line": 314
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "Form extractor for parsing URL-encoded request bodies",
+      "targets": [
+        {
+          "path": "axum/src/form.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 191.4,
+        "results": [
+          {
+            "file_path": "form.rs",
+            "start_line": 20,
+            "end_line": 39
+          },
+          {
+            "file_path": "extract/raw_form.rs",
+            "start_line": 1,
+            "end_line": 34
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "extract/multipart.rs",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "extract/rejection.rs",
+            "start_line": 71,
+            "end_line": 89
+          },
+          {
+            "file_path": "middleware/map_request.rs",
+            "start_line": 208,
+            "end_line": 234
+          },
+          {
+            "file_path": "middleware/from_extractor.rs",
+            "start_line": 354,
+            "end_line": 382
+          },
+          {
+            "file_path": "test_helpers/test_client.rs",
+            "start_line": 35,
+            "end_line": 60
+          },
+          {
+            "file_path": "extract/original_uri.rs",
+            "start_line": 68,
+            "end_line": 86
+          },
+          {
+            "file_path": "extract/ws.rs",
+            "start_line": 442,
+            "end_line": 463
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "WebSocket upgrade and handler",
+      "targets": [
+        {
+          "path": "axum/src/extract/ws.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 263.376,
+        "results": [
+          {
+            "file_path": "extract/ws.rs",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 148,
+            "end_line": 166
+          },
+          {
+            "file_path": "handler/service.rs",
+            "start_line": 165,
+            "end_line": 180
+          },
+          {
+            "file_path": "handler/future.rs",
+            "start_line": 1,
+            "end_line": 27
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "architecture",
+      "query": "how MethodRouter dispatches GET POST PUT DELETE by HTTP method",
+      "targets": [
+        {
+          "path": "axum/src/routing/method_routing.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 274.503,
+        "results": [
+          {
+            "file_path": "routing/method_routing.rs",
+            "start_line": 547,
+            "end_line": 572
+          },
+          {
+            "file_path": "routing/mod.rs",
+            "start_line": 32,
+            "end_line": 60
+          },
+          {
+            "file_path": "routing/method_filter.rs",
+            "start_line": 94,
+            "end_line": 108
+          },
+          {
+            "file_path": "routing/route.rs",
+            "start_line": 69,
+            "end_line": 75
+          },
+          {
+            "file_path": "routing/path_router.rs",
+            "start_line": 25,
+            "end_line": 36
+          },
+          {
+            "file_path": "serve/mod.rs",
+            "start_line": 79,
+            "end_line": 96
+          },
+          {
+            "file_path": "extract/connect_info.rs",
+            "start_line": 27,
+            "end_line": 53
+          },
+          {
+            "file_path": "routing/strip_prefix.rs",
+            "start_line": 35,
+            "end_line": 47
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "BoxedIntoRoute and type-erased route storage",
+      "targets": [
+        {
+          "path": "axum/src/routing/route.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 263.999,
+        "results": [
+          {
+            "file_path": "boxed.rs",
+            "start_line": 1,
+            "end_line": 33
+          },
+          {
+            "file_path": "routing/mod.rs",
+            "start_line": 705,
+            "end_line": 716
+          },
+          {
+            "file_path": "routing/route.rs",
+            "start_line": 171,
+            "end_line": 182
+          },
+          {
+            "file_path": "routing/path_router.rs",
+            "start_line": 283,
+            "end_line": 310
+          },
+          {
+            "file_path": "extract/connect_info.rs",
+            "start_line": 75,
+            "end_line": 99
+          },
+          {
+            "file_path": "routing/method_filter.rs",
+            "start_line": 1,
+            "end_line": 11
+          },
+          {
+            "file_path": "routing/method_routing.rs",
+            "start_line": 98,
+            "end_line": 105
+          },
+          {
+            "file_path": "routing/strip_prefix.rs",
+            "start_line": 1,
+            "end_line": 35
+          },
+          {
+            "file_path": "routing/url_params.rs",
+            "start_line": 1,
+            "end_line": 12
+          }
+        ],
+        "ranks": [
+          3
+        ],
+        "best_rank": 3,
+        "ndcg5": 0.5,
+        "ndcg10": 0.5,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "parsing uploaded binary file parts from HTTP requests",
+      "targets": [
+        {
+          "path": "axum/src/extract/multipart.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 188.888,
+        "results": [
+          {
+            "file_path": "extract/multipart.rs",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "middleware/map_request.rs",
+            "start_line": 284,
+            "end_line": 302
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "extract/raw_query.rs",
+            "start_line": 1,
+            "end_line": 33
+          },
+          {
+            "file_path": "response/sse.rs",
+            "start_line": 416,
+            "end_line": 425
+          },
+          {
+            "file_path": "extract/ws.rs",
+            "start_line": 442,
+            "end_line": 463
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 428,
+            "end_line": 435
+          },
+          {
+            "file_path": "extract/state.rs",
+            "start_line": 1,
+            "end_line": 21
+          },
+          {
+            "file_path": "middleware/from_extractor.rs",
+            "start_line": 303,
+            "end_line": 328
+          },
+          {
+            "file_path": "extract/matched_path.rs",
+            "start_line": 56,
+            "end_line": 88
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "how axum maps Tower middleware layers onto the router",
+      "targets": [
+        {
+          "path": "axum/src/middleware/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 205.267,
+        "results": [
+          {
+            "file_path": "middleware/mod.rs",
+            "start_line": 1,
+            "end_line": 24
+          },
+          {
+            "file_path": "middleware/response_axum_body.rs",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "middleware/map_response.rs",
+            "start_line": 87,
+            "end_line": 115
+          },
+          {
+            "file_path": "middleware/map_request.rs",
+            "start_line": 1,
+            "end_line": 31
+          },
+          {
+            "file_path": "middleware/from_fn.rs",
+            "start_line": 60,
+            "end_line": 87
+          },
+          {
+            "file_path": "routing/route.rs",
+            "start_line": 1,
+            "end_line": 31
+          },
+          {
+            "file_path": "middleware/from_extractor.rs",
+            "start_line": 76,
+            "end_line": 96
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 15,
+            "end_line": 39
+          },
+          {
+            "file_path": "extract/original_uri.rs",
+            "start_line": 29,
+            "end_line": 52
+          },
+          {
+            "file_path": "routing/path_router.rs",
+            "start_line": 283,
+            "end_line": 310
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "semantic",
+      "query": "rejection types and rejection responses for failed extractions",
+      "targets": [
+        {
+          "path": "axum/src/extract/rejection.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 224.952,
+        "results": [
+          {
+            "file_path": "extract/rejection.rs",
+            "start_line": 1,
+            "end_line": 22
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 192,
+            "end_line": 216
+          },
+          {
+            "file_path": "extract/multipart.rs",
+            "start_line": 314,
+            "end_line": 336
+          },
+          {
+            "file_path": "form.rs",
+            "start_line": 90,
+            "end_line": 107
+          },
+          {
+            "file_path": "extract/ws.rs",
+            "start_line": 941,
+            "end_line": 963
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 25,
+            "end_line": 42
+          },
+          {
+            "file_path": "extension.rs",
+            "start_line": 94,
+            "end_line": 129
+          },
+          {
+            "file_path": "json.rs",
+            "start_line": 1,
+            "end_line": 19
+          },
+          {
+            "file_path": "extract/query.rs",
+            "start_line": 33,
+            "end_line": 55
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 134,
+            "end_line": 158
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "symbol",
+      "query": "Router",
+      "targets": [
+        {
+          "path": "axum/src/routing/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 210.053,
+        "results": [
+          {
+            "file_path": "routing/mod.rs",
+            "start_line": 80,
+            "end_line": 113
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 211,
+            "end_line": 231
+          },
+          {
+            "file_path": "serve/mod.rs",
+            "start_line": 689,
+            "end_line": 709
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 84,
+            "end_line": 114
+          },
+          {
+            "file_path": "response/mod.rs",
+            "start_line": 87,
+            "end_line": 111
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 148,
+            "end_line": 166
+          },
+          {
+            "file_path": "extract/mod.rs",
+            "start_line": 78,
+            "end_line": 104
+          },
+          {
+            "file_path": "extract/state.rs",
+            "start_line": 94,
+            "end_line": 119
+          },
+          {
+            "file_path": "boxed.rs",
+            "start_line": 33,
+            "end_line": 61
+          },
+          {
+            "file_path": "error_handling/mod.rs",
+            "start_line": 1,
+            "end_line": 30
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "symbol",
+      "query": "IntoResponse",
+      "targets": [
+        {
+          "path": "axum/src/response/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 206.742,
+        "results": [
+          {
+            "file_path": "response/mod.rs",
+            "start_line": 184,
+            "end_line": 210
+          },
+          {
+            "file_path": "lib.rs",
+            "start_line": 369,
+            "end_line": 388
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 264,
+            "end_line": 291
+          },
+          {
+            "file_path": "error_handling/mod.rs",
+            "start_line": 115,
+            "end_line": 138
+          },
+          {
+            "file_path": "extract/path/mod.rs",
+            "start_line": 453,
+            "end_line": 476
+          },
+          {
+            "file_path": "routing/mod.rs",
+            "start_line": 300,
+            "end_line": 316
+          },
+          {
+            "file_path": "middleware/map_request.rs",
+            "start_line": 373,
+            "end_line": 389
+          },
+          {
+            "file_path": "util.rs",
+            "start_line": 59,
+            "end_line": 91
+          },
+          {
+            "file_path": "middleware/map_response.rs",
+            "start_line": 59,
+            "end_line": 87
+          },
+          {
+            "file_path": "routing/tests/mod.rs",
+            "start_line": 1117,
+            "end_line": 1143
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axum",
+      "language": "rust",
+      "category": "symbol",
+      "query": "FromRequest",
+      "targets": [
+        {
+          "path": "axum/src/extract/mod.rs"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 205.95,
+        "results": [
+          {
+            "file_path": "lib.rs",
+            "start_line": 455,
+            "end_line": 468
+          },
+          {
+            "file_path": "extract/mod.rs",
+            "start_line": 1,
+            "end_line": 38
+          },
+          {
+            "file_path": "handler/mod.rs",
+            "start_line": 42,
+            "end_line": 59
+          },
+          {
+            "file_path": "middleware/from_fn.rs",
+            "start_line": 1,
+            "end_line": 29
+          },
+          {
+            "file_path": "extract/raw_form.rs",
+            "start_line": 56,
+            "end_line": 79
+          },
+          {
+            "file_path": "json.rs",
+            "start_line": 95,
+            "end_line": 124
+          },
+          {
+            "file_path": "extract/multipart.rs",
+            "start_line": 63,
+            "end_line": 88
+          },
+          {
+            "file_path": "middleware/map_request.rs",
+            "start_line": 142,
+            "end_line": 159
+          },
+          {
+            "file_path": "form.rs",
+            "start_line": 1,
+            "end_line": 20
+          },
+          {
+            "file_path": "boxed.rs",
+            "start_line": 1,
+            "end_line": 33
+          }
+        ],
+        "ranks": [
+          2
+        ],
+        "best_rank": 2,
+        "ndcg5": 0.6309297535714575,
+        "ndcg10": 0.6309297535714575,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "architecture",
+      "query": "how HTTP requests are dispatched through the configured adapter",
+      "targets": [
+        {
+          "path": "lib/core/dispatchRequest.js"
+        },
+        {
+          "path": "lib/adapters/adapters.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 187.848,
+        "results": [
+          {
+            "file_path": "core/dispatchRequest.js",
+            "start_line": 28,
+            "end_line": 34
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 163,
+            "end_line": 186
+          },
+          {
+            "file_path": "adapters/adapters.js",
+            "start_line": 94,
+            "end_line": 118
+          },
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 31,
+            "end_line": 54
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 324,
+            "end_line": 352
+          },
+          {
+            "file_path": "helpers/HttpStatusCode.js",
+            "start_line": 37,
+            "end_line": 66
+          },
+          {
+            "file_path": "core/Axios.js",
+            "start_line": 180,
+            "end_line": 210
+          }
+        ],
+        "ranks": [
+          1,
+          3
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.9197207891481876,
+        "ndcg10": 0.9197207891481876,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "request and response interceptors",
+      "targets": [
+        {
+          "path": "lib/core/InterceptorManager.js"
+        },
+        {
+          "path": "lib/core/Axios.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 189.603,
+        "results": [
+          {
+            "file_path": "core/dispatchRequest.js",
+            "start_line": 55,
+            "end_line": 78
+          },
+          {
+            "file_path": "core/Axios.js",
+            "start_line": 163,
+            "end_line": 180
+          },
+          {
+            "file_path": "core/InterceptorManager.js",
+            "start_line": 30,
+            "end_line": 65
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 778,
+            "end_line": 799
+          },
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 31,
+            "end_line": 54
+          },
+          {
+            "file_path": "core/settle.js",
+            "start_line": 23,
+            "end_line": 32
+          },
+          {
+            "file_path": "utils.js",
+            "start_line": 281,
+            "end_line": 295
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 274,
+            "end_line": 300
+          },
+          {
+            "file_path": "core/AxiosError.js",
+            "start_line": 1,
+            "end_line": 24
+          },
+          {
+            "file_path": "core/transformData.js",
+            "start_line": 1,
+            "end_line": 25
+          }
+        ],
+        "ranks": [
+          3,
+          2
+        ],
+        "best_rank": 2,
+        "ndcg5": 0.6934264036172708,
+        "ndcg10": 0.6934264036172708,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "node HTTP adapter implementation",
+      "targets": [
+        {
+          "path": "lib/adapters/http.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 187.4,
+        "results": [
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 353,
+            "end_line": 375
+          },
+          {
+            "file_path": "platform/node/index.js",
+            "start_line": 32,
+            "end_line": 38
+          },
+          {
+            "file_path": "adapters/adapters.js",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "helpers/parseHeaders.js",
+            "start_line": 1,
+            "end_line": 39
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 324,
+            "end_line": 352
+          },
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 1,
+            "end_line": 14
+          },
+          {
+            "file_path": "platform/index.js",
+            "start_line": 1,
+            "end_line": 8
+          },
+          {
+            "file_path": "platform/node/classes/FormData.js",
+            "start_line": 1,
+            "end_line": 4
+          },
+          {
+            "file_path": "platform/node/classes/URLSearchParams.js",
+            "start_line": 1,
+            "end_line": 5
+          },
+          {
+            "file_path": "helpers/HttpStatusCode.js",
+            "start_line": 77,
+            "end_line": 78
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "architecture",
+      "query": "how config defaults are merged before a request is sent",
+      "targets": [
+        {
+          "path": "lib/core/mergeConfig.js"
+        },
+        {
+          "path": "lib/core/Axios.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 188.349,
+        "results": [
+          {
+            "file_path": "core/mergeConfig.js",
+            "start_line": 87,
+            "end_line": 103
+          },
+          {
+            "file_path": "core/dispatchRequest.js",
+            "start_line": 34,
+            "end_line": 55
+          },
+          {
+            "file_path": "core/Axios.js",
+            "start_line": 22,
+            "end_line": 48
+          },
+          {
+            "file_path": "defaults/index.js",
+            "start_line": 172,
+            "end_line": 173
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 679,
+            "end_line": 699
+          },
+          {
+            "file_path": "defaults/transitional.js",
+            "start_line": 1,
+            "end_line": 9
+          },
+          {
+            "file_path": "helpers/resolveConfig.js",
+            "start_line": 1,
+            "end_line": 22
+          },
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 141,
+            "end_line": 164
+          },
+          {
+            "file_path": "cancel/CanceledError.js",
+            "start_line": 1,
+            "end_line": 23
+          },
+          {
+            "file_path": "axios.js",
+            "start_line": 40,
+            "end_line": 47
+          }
+        ],
+        "ranks": [
+          1,
+          3
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.9197207891481876,
+        "ndcg10": 0.9197207891481876,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "symbol",
+      "query": "Axios",
+      "targets": [
+        {
+          "path": "lib/core/Axios.js",
+          "start_line": 22,
+          "end_line": 61
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 206.258,
+        "results": [
+          {
+            "file_path": "core/Axios.js",
+            "start_line": 1,
+            "end_line": 22
+          },
+          {
+            "file_path": "core/AxiosHeaders.js",
+            "start_line": 378,
+            "end_line": 379
+          },
+          {
+            "file_path": "core/AxiosError.js",
+            "start_line": 90,
+            "end_line": 91
+          },
+          {
+            "file_path": "axios.js",
+            "start_line": 47,
+            "end_line": 80
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "symbol",
+      "query": "InterceptorManager",
+      "targets": [
+        {
+          "path": "lib/core/InterceptorManager.js",
+          "start_line": 5,
+          "end_line": 33
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 188.771,
+        "results": [
+          {
+            "file_path": "core/InterceptorManager.js",
+            "start_line": 1,
+            "end_line": 30
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "symbol",
+      "query": "mergeConfig",
+      "targets": [
+        {
+          "path": "lib/core/mergeConfig.js",
+          "start_line": 17,
+          "end_line": 106
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 187.727,
+        "results": [
+          {
+            "file_path": "core/mergeConfig.js",
+            "start_line": 17,
+            "end_line": 37
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "XHR browser adapter implementation",
+      "targets": [
+        {
+          "path": "lib/adapters/xhr.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 190.355,
+        "results": [
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 14,
+            "end_line": 31
+          },
+          {
+            "file_path": "platform/browser/index.js",
+            "start_line": 1,
+            "end_line": 14
+          },
+          {
+            "file_path": "adapters/adapters.js",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "platform/common/utils.js",
+            "start_line": 46,
+            "end_line": 53
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 333,
+            "end_line": 353
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 61,
+            "end_line": 90
+          },
+          {
+            "file_path": "helpers/isURLSameOrigin.js",
+            "start_line": 1,
+            "end_line": 17
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "request cancellation and abort controller support",
+      "targets": [
+        {
+          "path": "lib/cancel/CancelToken.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 188.585,
+        "results": [
+          {
+            "file_path": "cancel/CancelToken.js",
+            "start_line": 105,
+            "end_line": 135
+          },
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 104,
+            "end_line": 122
+          },
+          {
+            "file_path": "core/dispatchRequest.js",
+            "start_line": 34,
+            "end_line": 55
+          },
+          {
+            "file_path": "cancel/CanceledError.js",
+            "start_line": 1,
+            "end_line": 23
+          },
+          {
+            "file_path": "cancel/isCancel.js",
+            "start_line": 1,
+            "end_line": 6
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 859,
+            "end_line": 884
+          },
+          {
+            "file_path": "helpers/composeSignals.js",
+            "start_line": 1,
+            "end_line": 28
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "URL building and query parameter serialization",
+      "targets": [
+        {
+          "path": "lib/helpers/buildURL.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 191.685,
+        "results": [
+          {
+            "file_path": "helpers/buildURL.js",
+            "start_line": 62,
+            "end_line": 67
+          },
+          {
+            "file_path": "helpers/estimateDataURLDecodedBytes.js",
+            "start_line": 1,
+            "end_line": 22
+          },
+          {
+            "file_path": "core/buildFullPath.js",
+            "start_line": 19,
+            "end_line": 23
+          },
+          {
+            "file_path": "helpers/isAbsoluteURL.js",
+            "start_line": 1,
+            "end_line": 20
+          },
+          {
+            "file_path": "platform/node/classes/URLSearchParams.js",
+            "start_line": 1,
+            "end_line": 5
+          },
+          {
+            "file_path": "platform/browser/classes/URLSearchParams.js",
+            "start_line": 1,
+            "end_line": 5
+          },
+          {
+            "file_path": "helpers/isURLSameOrigin.js",
+            "start_line": 1,
+            "end_line": 17
+          },
+          {
+            "file_path": "helpers/combineURLs.js",
+            "start_line": 1,
+            "end_line": 16
+          },
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 84,
+            "end_line": 104
+          },
+          {
+            "file_path": "helpers/AxiosURLSearchParams.js",
+            "start_line": 1,
+            "end_line": 32
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "HTTP response settling and status code validation",
+      "targets": [
+        {
+          "path": "lib/core/settle.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 189.309,
+        "results": [
+          {
+            "file_path": "core/settle.js",
+            "start_line": 1,
+            "end_line": 23
+          },
+          {
+            "file_path": "helpers/HttpStatusCode.js",
+            "start_line": 66,
+            "end_line": 77
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 307,
+            "end_line": 333
+          },
+          {
+            "file_path": "core/AxiosError.js",
+            "start_line": 1,
+            "end_line": 24
+          },
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 54,
+            "end_line": 84
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 274,
+            "end_line": 300
+          },
+          {
+            "file_path": "utils.js",
+            "start_line": 281,
+            "end_line": 295
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "architecture",
+      "query": "axios default configuration and request/response transformers",
+      "targets": [
+        {
+          "path": "lib/defaults/index.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 188.745,
+        "results": [
+          {
+            "file_path": "defaults/index.js",
+            "start_line": 111,
+            "end_line": 137
+          },
+          {
+            "file_path": "core/dispatchRequest.js",
+            "start_line": 34,
+            "end_line": 55
+          },
+          {
+            "file_path": "core/Axios.js",
+            "start_line": 22,
+            "end_line": 48
+          },
+          {
+            "file_path": "axios.js",
+            "start_line": 80,
+            "end_line": 90
+          },
+          {
+            "file_path": "core/mergeConfig.js",
+            "start_line": 66,
+            "end_line": 87
+          },
+          {
+            "file_path": "core/AxiosError.js",
+            "start_line": 44,
+            "end_line": 76
+          },
+          {
+            "file_path": "helpers/AxiosTransformStream.js",
+            "start_line": 156,
+            "end_line": 157
+          },
+          {
+            "file_path": "defaults/transitional.js",
+            "start_line": 1,
+            "end_line": 9
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 186,
+            "end_line": 191
+          },
+          {
+            "file_path": "helpers/resolveConfig.js",
+            "start_line": 1,
+            "end_line": 22
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "architecture",
+      "query": "how axios instances are created with custom base config",
+      "targets": [
+        {
+          "path": "lib/core/Axios.js"
+        },
+        {
+          "path": "lib/axios.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 194.15,
+        "results": [
+          {
+            "file_path": "axios.js",
+            "start_line": 18,
+            "end_line": 40
+          },
+          {
+            "file_path": "core/Axios.js",
+            "start_line": 116,
+            "end_line": 145
+          },
+          {
+            "file_path": "core/mergeConfig.js",
+            "start_line": 66,
+            "end_line": 87
+          },
+          {
+            "file_path": "helpers/resolveConfig.js",
+            "start_line": 1,
+            "end_line": 22
+          },
+          {
+            "file_path": "core/AxiosError.js",
+            "start_line": 1,
+            "end_line": 24
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 629,
+            "end_line": 658
+          },
+          {
+            "file_path": "helpers/AxiosURLSearchParams.js",
+            "start_line": 1,
+            "end_line": 32
+          },
+          {
+            "file_path": "core/AxiosHeaders.js",
+            "start_line": 109,
+            "end_line": 138
+          },
+          {
+            "file_path": "core/dispatchRequest.js",
+            "start_line": 34,
+            "end_line": 55
+          },
+          {
+            "file_path": "helpers/isAxiosError.js",
+            "start_line": 1,
+            "end_line": 15
+          }
+        ],
+        "ranks": [
+          2,
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "header management and case-insensitive normalization",
+      "targets": [
+        {
+          "path": "lib/core/AxiosHeaders.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 187.298,
+        "results": [
+          {
+            "file_path": "core/AxiosHeaders.js",
+            "start_line": 67,
+            "end_line": 100
+          },
+          {
+            "file_path": "helpers/ZlibHeaderTransformStream.js",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "helpers/parseHeaders.js",
+            "start_line": 1,
+            "end_line": 39
+          },
+          {
+            "file_path": "utils.js",
+            "start_line": 346,
+            "end_line": 378
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 284,
+            "end_line": 307
+          },
+          {
+            "file_path": "helpers/resolveConfig.js",
+            "start_line": 22,
+            "end_line": 44
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 61,
+            "end_line": 90
+          },
+          {
+            "file_path": "core/transformData.js",
+            "start_line": 1,
+            "end_line": 25
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "error types and axios-specific error enrichment",
+      "targets": [
+        {
+          "path": "lib/core/AxiosError.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 185.871,
+        "results": [
+          {
+            "file_path": "core/AxiosError.js",
+            "start_line": 1,
+            "end_line": 24
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 884,
+            "end_line": 911
+          },
+          {
+            "file_path": "cancel/CanceledError.js",
+            "start_line": 1,
+            "end_line": 23
+          },
+          {
+            "file_path": "helpers/isAxiosError.js",
+            "start_line": 1,
+            "end_line": 15
+          },
+          {
+            "file_path": "axios.js",
+            "start_line": 47,
+            "end_line": 80
+          },
+          {
+            "file_path": "core/Axios.js",
+            "start_line": 22,
+            "end_line": 48
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 300,
+            "end_line": 324
+          },
+          {
+            "file_path": "adapters/adapters.js",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "helpers/composeSignals.js",
+            "start_line": 1,
+            "end_line": 28
+          },
+          {
+            "file_path": "helpers/validator.js",
+            "start_line": 102,
+            "end_line": 111
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "architecture",
+      "query": "how request and response data is transformed in the pipeline",
+      "targets": [
+        {
+          "path": "lib/core/dispatchRequest.js"
+        },
+        {
+          "path": "lib/defaults/index.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 200.72,
+        "results": [
+          {
+            "file_path": "core/transformData.js",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "adapters/http.js",
+            "start_line": 778,
+            "end_line": 799
+          },
+          {
+            "file_path": "adapters/xhr.js",
+            "start_line": 31,
+            "end_line": 54
+          },
+          {
+            "file_path": "core/dispatchRequest.js",
+            "start_line": 55,
+            "end_line": 78
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 212,
+            "end_line": 230
+          },
+          {
+            "file_path": "utils.js",
+            "start_line": 281,
+            "end_line": 295
+          },
+          {
+            "file_path": "defaults/index.js",
+            "start_line": 36,
+            "end_line": 61
+          },
+          {
+            "file_path": "core/settle.js",
+            "start_line": 23,
+            "end_line": 32
+          },
+          {
+            "file_path": "helpers/AxiosTransformStream.js",
+            "start_line": 156,
+            "end_line": 157
+          },
+          {
+            "file_path": "helpers/ZlibHeaderTransformStream.js",
+            "start_line": 1,
+            "end_line": 30
+          }
+        ],
+        "ranks": [
+          4,
+          7
+        ],
+        "best_rank": 4,
+        "ndcg5": 0.2640681225725909,
+        "ndcg10": 0.46845052016107697,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "semantic",
+      "query": "general utility functions for type checking and extending",
+      "targets": [
+        {
+          "path": "lib/utils.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 189.603,
+        "results": [
+          {
+            "file_path": "utils.js",
+            "start_line": 1,
+            "end_line": 29
+          },
+          {
+            "file_path": "adapters/adapters.js",
+            "start_line": 118,
+            "end_line": 131
+          },
+          {
+            "file_path": "helpers/validator.js",
+            "start_line": 1,
+            "end_line": 15
+          },
+          {
+            "file_path": "helpers/spread.js",
+            "start_line": 1,
+            "end_line": 29
+          },
+          {
+            "file_path": "platform/common/utils.js",
+            "start_line": 46,
+            "end_line": 53
+          },
+          {
+            "file_path": "core/transformData.js",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "adapters/fetch.js",
+            "start_line": 90,
+            "end_line": 121
+          },
+          {
+            "file_path": "core/Axios.js",
+            "start_line": 240,
+            "end_line": 264
+          },
+          {
+            "file_path": "defaults/index.js",
+            "start_line": 1,
+            "end_line": 19
+          },
+          {
+            "file_path": "helpers/formDataToJSON.js",
+            "start_line": 33,
+            "end_line": 49
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "symbol",
+      "query": "CancelToken",
+      "targets": [
+        {
+          "path": "lib/cancel/CancelToken.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 190.38,
+        "results": [
+          {
+            "file_path": "cancel/CancelToken.js",
+            "start_line": 1,
+            "end_line": 33
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "symbol",
+      "query": "AxiosError",
+      "targets": [
+        {
+          "path": "lib/core/AxiosError.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 187.909,
+        "results": [
+          {
+            "file_path": "core/AxiosError.js",
+            "start_line": 1,
+            "end_line": 24
+          },
+          {
+            "file_path": "helpers/isAxiosError.js",
+            "start_line": 1,
+            "end_line": 15
+          },
+          {
+            "file_path": "defaults/index.js",
+            "start_line": 111,
+            "end_line": 137
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "axios",
+      "language": "javascript",
+      "category": "symbol",
+      "query": "AxiosHeaders",
+      "targets": [
+        {
+          "path": "lib/core/AxiosHeaders.js"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 187.744,
+        "results": [
+          {
+            "file_path": "core/AxiosHeaders.js",
+            "start_line": 109,
+            "end_line": 138
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "architecture",
+      "query": "how routes are grouped and registered",
+      "targets": [
+        {
+          "path": "routergroup.go"
+        },
+        {
+          "path": "gin.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 191.874,
+        "results": [
+          {
+            "file_path": "gin.go",
+            "start_line": 388,
+            "end_line": 414
+          },
+          {
+            "file_path": "ginS/gins.go",
+            "start_line": 34,
+            "end_line": 51
+          },
+          {
+            "file_path": "routergroup.go",
+            "start_line": 54,
+            "end_line": 72
+          },
+          {
+            "file_path": "routes_test.go",
+            "start_line": 731,
+            "end_line": 765
+          },
+          {
+            "file_path": "tree_test.go",
+            "start_line": 757,
+            "end_line": 781
+          },
+          {
+            "file_path": "gin_test.go",
+            "start_line": 547,
+            "end_line": 572
+          },
+          {
+            "file_path": "path.go",
+            "start_line": 18,
+            "end_line": 44
+          },
+          {
+            "file_path": "fs.go",
+            "start_line": 1,
+            "end_line": 32
+          },
+          {
+            "file_path": "tree.go",
+            "start_line": 218,
+            "end_line": 245
+          }
+        ],
+        "ranks": [
+          3,
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.9197207891481876,
+        "ndcg10": 0.9197207891481876,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "radix tree path matching",
+      "targets": [
+        {
+          "path": "tree.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 194.277,
+        "results": [
+          {
+            "file_path": "tree.go",
+            "start_line": 418,
+            "end_line": 438
+          },
+          {
+            "file_path": "path.go",
+            "start_line": 1,
+            "end_line": 18
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 388,
+            "end_line": 414
+          },
+          {
+            "file_path": "tree_test.go",
+            "start_line": 101,
+            "end_line": 138
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "request context lifecycle and helpers",
+      "targets": [
+        {
+          "path": "context.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 193.769,
+        "results": [
+          {
+            "file_path": "context.go",
+            "start_line": 1426,
+            "end_line": 1447
+          },
+          {
+            "file_path": "utils.go",
+            "start_line": 32,
+            "end_line": 61
+          },
+          {
+            "file_path": "test_helpers.go",
+            "start_line": 25,
+            "end_line": 39
+          },
+          {
+            "file_path": "context_test.go",
+            "start_line": 3238,
+            "end_line": 3261
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 172,
+            "end_line": 195
+          },
+          {
+            "file_path": "errors.go",
+            "start_line": 27,
+            "end_line": 55
+          },
+          {
+            "file_path": "path.go",
+            "start_line": 18,
+            "end_line": 44
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "catching runtime panics in request handlers and returning 500",
+      "targets": [
+        {
+          "path": "recovery.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 196.064,
+        "results": [
+          {
+            "file_path": "recovery.go",
+            "start_line": 39,
+            "end_line": 53
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 186,
+            "end_line": 206
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 326,
+            "end_line": 343
+          },
+          {
+            "file_path": "debug.go",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "routergroup.go",
+            "start_line": 103,
+            "end_line": 120
+          },
+          {
+            "file_path": "routergroup_test.go",
+            "start_line": 127,
+            "end_line": 145
+          },
+          {
+            "file_path": "tree.go",
+            "start_line": 218,
+            "end_line": 245
+          },
+          {
+            "file_path": "tree_test.go",
+            "start_line": 41,
+            "end_line": 61
+          },
+          {
+            "file_path": "ginS/gins.go",
+            "start_line": 51,
+            "end_line": 70
+          },
+          {
+            "file_path": "recovery_test.go",
+            "start_line": 132,
+            "end_line": 155
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "architecture",
+      "query": "JSON request binding and validation",
+      "targets": [
+        {
+          "path": "binding/json.go"
+        },
+        {
+          "path": "binding/default_validator.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 194.046,
+        "results": [
+          {
+            "file_path": "binding/json.go",
+            "start_line": 23,
+            "end_line": 44
+          },
+          {
+            "file_path": "binding/binding.go",
+            "start_line": 55,
+            "end_line": 67
+          },
+          {
+            "file_path": "binding/binding_nomsgpack.go",
+            "start_line": 53,
+            "end_line": 67
+          },
+          {
+            "file_path": "codec/json/json.go",
+            "start_line": 1,
+            "end_line": 35
+          },
+          {
+            "file_path": "render/json.go",
+            "start_line": 40,
+            "end_line": 62
+          },
+          {
+            "file_path": "codec/json/go_json.go",
+            "start_line": 1,
+            "end_line": 36
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 752,
+            "end_line": 768
+          },
+          {
+            "file_path": "binding/validate_test.go",
+            "start_line": 205,
+            "end_line": 227
+          },
+          {
+            "file_path": "binding/default_validator.go",
+            "start_line": 1,
+            "end_line": 35
+          },
+          {
+            "file_path": "binding/binding_test.go",
+            "start_line": 188,
+            "end_line": 206
+          }
+        ],
+        "ranks": [
+          1,
+          9
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.6131471927654584,
+        "ndcg10": 0.7977228895450266,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "architecture",
+      "query": "how the Gin Engine embeds RouterGroup and uses Context per request",
+      "targets": [
+        {
+          "path": "gin.go"
+        },
+        {
+          "path": "routergroup.go"
+        },
+        {
+          "path": "context.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 280.494,
+        "results": [
+          {
+            "file_path": "routergroup.go",
+            "start_line": 54,
+            "end_line": 72
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 1426,
+            "end_line": 1447
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 172,
+            "end_line": 195
+          },
+          {
+            "file_path": "ginS/gins.go",
+            "start_line": 51,
+            "end_line": 70
+          },
+          {
+            "file_path": "gin_test.go",
+            "start_line": 746,
+            "end_line": 772
+          },
+          {
+            "file_path": "context_appengine.go",
+            "start_line": 1,
+            "end_line": 12
+          }
+        ],
+        "ranks": [
+          3,
+          1,
+          2
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "logging middleware and access log format",
+      "targets": [
+        {
+          "path": "logger.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 195.105,
+        "results": [
+          {
+            "file_path": "logger.go",
+            "start_line": 229,
+            "end_line": 245
+          },
+          {
+            "file_path": "binding/form_mapping.go",
+            "start_line": 434,
+            "end_line": 469
+          },
+          {
+            "file_path": "debug.go",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "middleware_test.go",
+            "start_line": 185,
+            "end_line": 214
+          },
+          {
+            "file_path": "render/text.go",
+            "start_line": 29,
+            "end_line": 42
+          },
+          {
+            "file_path": "docs/doc.md",
+            "start_line": 18,
+            "end_line": 33
+          },
+          {
+            "file_path": "binding/form_mapping_test.go",
+            "start_line": 995,
+            "end_line": 1004
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "JSON response rendering",
+      "targets": [
+        {
+          "path": "render/json.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 187.049,
+        "results": [
+          {
+            "file_path": "render/json.go",
+            "start_line": 40,
+            "end_line": 62
+          },
+          {
+            "file_path": "render/render.go",
+            "start_line": 1,
+            "end_line": 26
+          },
+          {
+            "file_path": "codec/json/json.go",
+            "start_line": 1,
+            "end_line": 35
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 1187,
+            "end_line": 1205
+          },
+          {
+            "file_path": "response_writer.go",
+            "start_line": 36,
+            "end_line": 67
+          },
+          {
+            "file_path": "codec/json/go_json.go",
+            "start_line": 1,
+            "end_line": 36
+          },
+          {
+            "file_path": "binding/json.go",
+            "start_line": 23,
+            "end_line": 44
+          },
+          {
+            "file_path": "codec/json/api.go",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "codec/json/jsoniter.go",
+            "start_line": 1,
+            "end_line": 35
+          },
+          {
+            "file_path": "codec/json/sonic.go",
+            "start_line": 35,
+            "end_line": 45
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "HTML template rendering",
+      "targets": [
+        {
+          "path": "render/html.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 196.337,
+        "results": [
+          {
+            "file_path": "render/html.go",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "render/render.go",
+            "start_line": 26,
+            "end_line": 43
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 306,
+            "end_line": 326
+          },
+          {
+            "file_path": "render/json.go",
+            "start_line": 1,
+            "end_line": 40
+          },
+          {
+            "file_path": "debug.go",
+            "start_line": 100,
+            "end_line": 115
+          },
+          {
+            "file_path": "render/bson.go",
+            "start_line": 33,
+            "end_line": 35
+          },
+          {
+            "file_path": "ginS/gins.go",
+            "start_line": 1,
+            "end_line": 34
+          },
+          {
+            "file_path": "render/reader.go",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "render/render_test.go",
+            "start_line": 617,
+            "end_line": 639
+          },
+          {
+            "file_path": "render/text.go",
+            "start_line": 1,
+            "end_line": 29
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "query parameter and URL path variable extraction",
+      "targets": [
+        {
+          "path": "context.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 194.108,
+        "results": [
+          {
+            "file_path": "context.go",
+            "start_line": 512,
+            "end_line": 535
+          },
+          {
+            "file_path": "binding/query.go",
+            "start_line": 1,
+            "end_line": 22
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 137,
+            "end_line": 152
+          },
+          {
+            "file_path": "path.go",
+            "start_line": 1,
+            "end_line": 18
+          },
+          {
+            "file_path": "tree.go",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "utils.go",
+            "start_line": 135,
+            "end_line": 164
+          },
+          {
+            "file_path": "routergroup.go",
+            "start_line": 203,
+            "end_line": 221
+          },
+          {
+            "file_path": "logger.go",
+            "start_line": 245,
+            "end_line": 282
+          },
+          {
+            "file_path": "context_test.go",
+            "start_line": 780,
+            "end_line": 796
+          },
+          {
+            "file_path": "errors.go",
+            "start_line": 1,
+            "end_line": 27
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "multipart form and file upload handling",
+      "targets": [
+        {
+          "path": "context.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 191.75,
+        "results": [
+          {
+            "file_path": "binding/multipart_form_mapping.go",
+            "start_line": 27,
+            "end_line": 35
+          },
+          {
+            "file_path": "binding/form.go",
+            "start_line": 1,
+            "end_line": 37
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 704,
+            "end_line": 719
+          },
+          {
+            "file_path": "binding/multipart_form_mapping_test.go",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "binding/form_mapping.go",
+            "start_line": 370,
+            "end_line": 390
+          }
+        ],
+        "ranks": [
+          3
+        ],
+        "best_rank": 3,
+        "ndcg5": 0.5,
+        "ndcg10": 0.5,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "error types and per-request error collection",
+      "targets": [
+        {
+          "path": "errors.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 194.521,
+        "results": [
+          {
+            "file_path": "errors.go",
+            "start_line": 87,
+            "end_line": 115
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 810,
+            "end_line": 830
+          },
+          {
+            "file_path": "binding/form_mapping.go",
+            "start_line": 323,
+            "end_line": 344
+          },
+          {
+            "file_path": "errors_test.go",
+            "start_line": 110,
+            "end_line": 132
+          },
+          {
+            "file_path": "logger.go",
+            "start_line": 202,
+            "end_line": 229
+          },
+          {
+            "file_path": "binding/json.go",
+            "start_line": 23,
+            "end_line": 44
+          },
+          {
+            "file_path": "render/msgpack.go",
+            "start_line": 33,
+            "end_line": 44
+          },
+          {
+            "file_path": "context_test.go",
+            "start_line": 2750,
+            "end_line": 2774
+          },
+          {
+            "file_path": "render/redirect.go",
+            "start_line": 1,
+            "end_line": 24
+          },
+          {
+            "file_path": "binding/binding_test.go",
+            "start_line": 1351,
+            "end_line": 1376
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "form data binding for URL-encoded requests",
+      "targets": [
+        {
+          "path": "binding/form.go"
+        },
+        {
+          "path": "binding/default_validator.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 190.504,
+        "results": [
+          {
+            "file_path": "binding/binding.go",
+            "start_line": 67,
+            "end_line": 85
+          },
+          {
+            "file_path": "binding/binding_nomsgpack.go",
+            "start_line": 67,
+            "end_line": 89
+          },
+          {
+            "file_path": "binding/form.go",
+            "start_line": 37,
+            "end_line": 65
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 90,
+            "end_line": 103
+          },
+          {
+            "file_path": "binding/multipart_form_mapping.go",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "render/data.go",
+            "start_line": 1,
+            "end_line": 32
+          },
+          {
+            "file_path": "binding/form_mapping.go",
+            "start_line": 46,
+            "end_line": 74
+          },
+          {
+            "file_path": "binding/binding_test.go",
+            "start_line": 680,
+            "end_line": 703
+          },
+          {
+            "file_path": "binding/query.go",
+            "start_line": 1,
+            "end_line": 22
+          },
+          {
+            "file_path": "binding/binding_msgpack_test.go",
+            "start_line": 1,
+            "end_line": 39
+          }
+        ],
+        "ranks": [
+          3
+        ],
+        "best_rank": 3,
+        "ndcg5": 0.3065735963827292,
+        "ndcg10": 0.3065735963827292,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "architecture",
+      "query": "how validators are plugged in for struct binding",
+      "targets": [
+        {
+          "path": "binding/default_validator.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 200.812,
+        "results": [
+          {
+            "file_path": "binding/default_validator.go",
+            "start_line": 76,
+            "end_line": 96
+          },
+          {
+            "file_path": "binding/binding.go",
+            "start_line": 67,
+            "end_line": 85
+          },
+          {
+            "file_path": "binding/binding_nomsgpack.go",
+            "start_line": 67,
+            "end_line": 89
+          },
+          {
+            "file_path": "binding/uri.go",
+            "start_line": 1,
+            "end_line": 19
+          },
+          {
+            "file_path": "binding/bson.go",
+            "start_line": 1,
+            "end_line": 31
+          },
+          {
+            "file_path": "binding/default_validator_test.go",
+            "start_line": 51,
+            "end_line": 68
+          },
+          {
+            "file_path": "binding/validate_test.go",
+            "start_line": 205,
+            "end_line": 227
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 903,
+            "end_line": 919
+          },
+          {
+            "file_path": "binding/default_validator_benchmark_test.go",
+            "start_line": 1,
+            "end_line": 28
+          },
+          {
+            "file_path": "binding/protobuf.go",
+            "start_line": 1,
+            "end_line": 37
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "architecture",
+      "query": "how middleware is applied globally and to route groups",
+      "targets": [
+        {
+          "path": "routergroup.go"
+        },
+        {
+          "path": "gin.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 192.586,
+        "results": [
+          {
+            "file_path": "routergroup.go",
+            "start_line": 54,
+            "end_line": 72
+          },
+          {
+            "file_path": "ginS/gins.go",
+            "start_line": 34,
+            "end_line": 51
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 92,
+            "end_line": 107
+          },
+          {
+            "file_path": "routes_test.go",
+            "start_line": 731,
+            "end_line": 765
+          },
+          {
+            "file_path": "middleware_test.go",
+            "start_line": 1,
+            "end_line": 38
+          },
+          {
+            "file_path": "gin_test.go",
+            "start_line": 746,
+            "end_line": 772
+          },
+          {
+            "file_path": "path.go",
+            "start_line": 44,
+            "end_line": 75
+          },
+          {
+            "file_path": "routergroup_test.go",
+            "start_line": 34,
+            "end_line": 47
+          }
+        ],
+        "ranks": [
+          1,
+          3
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.9197207891481876,
+        "ndcg10": 0.9197207891481876,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "semantic",
+      "query": "utility helpers for path detection and content-type formatting",
+      "targets": [
+        {
+          "path": "utils.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 202.96,
+        "results": [
+          {
+            "file_path": "utils.go",
+            "start_line": 32,
+            "end_line": 61
+          },
+          {
+            "file_path": "path.go",
+            "start_line": 1,
+            "end_line": 18
+          },
+          {
+            "file_path": "tree.go",
+            "start_line": 671,
+            "end_line": 703
+          },
+          {
+            "file_path": "binding/binding_nomsgpack.go",
+            "start_line": 91,
+            "end_line": 122
+          },
+          {
+            "file_path": "render/yaml.go",
+            "start_line": 1,
+            "end_line": 34
+          },
+          {
+            "file_path": "render/reader.go",
+            "start_line": 1,
+            "end_line": 30
+          },
+          {
+            "file_path": "binding/binding.go",
+            "start_line": 95,
+            "end_line": 128
+          },
+          {
+            "file_path": "render/text.go",
+            "start_line": 1,
+            "end_line": 29
+          },
+          {
+            "file_path": "render/xml.go",
+            "start_line": 1,
+            "end_line": 29
+          },
+          {
+            "file_path": "binding/form_mapping.go",
+            "start_line": 370,
+            "end_line": 390
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "symbol",
+      "query": "Engine",
+      "targets": [
+        {
+          "path": "gin.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 200.873,
+        "results": [
+          {
+            "file_path": "gin.go",
+            "start_line": 288,
+            "end_line": 306
+          },
+          {
+            "file_path": "ginS/gins.go",
+            "start_line": 1,
+            "end_line": 34
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 975,
+            "end_line": 996
+          },
+          {
+            "file_path": "render/html.go",
+            "start_line": 30,
+            "end_line": 54
+          },
+          {
+            "file_path": "binding/form_mapping.go",
+            "start_line": 213,
+            "end_line": 245
+          },
+          {
+            "file_path": "binding/default_validator.go",
+            "start_line": 76,
+            "end_line": 96
+          },
+          {
+            "file_path": "context_test.go",
+            "start_line": 2076,
+            "end_line": 2099
+          },
+          {
+            "file_path": "utils.go",
+            "start_line": 61,
+            "end_line": 97
+          },
+          {
+            "file_path": "debug.go",
+            "start_line": 44,
+            "end_line": 76
+          },
+          {
+            "file_path": "binding/binding_nomsgpack.go",
+            "start_line": 53,
+            "end_line": 67
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "symbol",
+      "query": "Context",
+      "targets": [
+        {
+          "path": "context.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 193.875,
+        "results": [
+          {
+            "file_path": "context.go",
+            "start_line": 1426,
+            "end_line": 1447
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 172,
+            "end_line": 195
+          },
+          {
+            "file_path": "context_test.go",
+            "start_line": 3238,
+            "end_line": 3261
+          },
+          {
+            "file_path": "errors.go",
+            "start_line": 27,
+            "end_line": 55
+          },
+          {
+            "file_path": "fs.go",
+            "start_line": 1,
+            "end_line": 32
+          },
+          {
+            "file_path": "test_helpers.go",
+            "start_line": 25,
+            "end_line": 39
+          },
+          {
+            "file_path": "benchmarks_test.go",
+            "start_line": 109,
+            "end_line": 138
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "symbol",
+      "query": "RouterGroup",
+      "targets": [
+        {
+          "path": "routergroup.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 205.381,
+        "results": [
+          {
+            "file_path": "routergroup.go",
+            "start_line": 72,
+            "end_line": 92
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 202,
+            "end_line": 223
+          },
+          {
+            "file_path": "ginS/gins.go",
+            "start_line": 51,
+            "end_line": 70
+          },
+          {
+            "file_path": "routergroup_test.go",
+            "start_line": 199,
+            "end_line": 218
+          },
+          {
+            "file_path": "path.go",
+            "start_line": 1,
+            "end_line": 18
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "gin",
+      "language": "go",
+      "category": "architecture",
+      "query": "how Abort and response writing prevent further handler execution",
+      "targets": [
+        {
+          "path": "context.go"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 194.034,
+        "results": [
+          {
+            "file_path": "response_writer.go",
+            "start_line": 36,
+            "end_line": 67
+          },
+          {
+            "file_path": "context.go",
+            "start_line": 186,
+            "end_line": 206
+          },
+          {
+            "file_path": "logger.go",
+            "start_line": 65,
+            "end_line": 85
+          },
+          {
+            "file_path": "response_writer_test.go",
+            "start_line": 283,
+            "end_line": 311
+          },
+          {
+            "file_path": "render/html.go",
+            "start_line": 79,
+            "end_line": 98
+          },
+          {
+            "file_path": "recovery_test.go",
+            "start_line": 132,
+            "end_line": 155
+          },
+          {
+            "file_path": "render/json.go",
+            "start_line": 183,
+            "end_line": 195
+          },
+          {
+            "file_path": "gin.go",
+            "start_line": 662,
+            "end_line": 690
+          },
+          {
+            "file_path": "errors.go",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "render/render_test.go",
+            "start_line": 128,
+            "end_line": 155
+          }
+        ],
+        "ranks": [
+          2
+        ],
+        "best_rank": 2,
+        "ndcg5": 0.6309297535714575,
+        "ndcg10": 0.6309297535714575,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "null-safe string operations and text helpers",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/StringUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 217.562,
+        "results": [
+          {
+            "file_path": "StringUtils.java",
+            "start_line": 39,
+            "end_line": 56
+          },
+          {
+            "file_path": "text/FormattableUtils.java",
+            "start_line": 35,
+            "end_line": 53
+          },
+          {
+            "file_path": "text/StrSubstitutor.java",
+            "start_line": 178,
+            "end_line": 193
+          },
+          {
+            "file_path": "text/StrBuilder.java",
+            "start_line": 1556,
+            "end_line": 1590
+          },
+          {
+            "file_path": "text/StrTokenizer.java",
+            "start_line": 883,
+            "end_line": 907
+          },
+          {
+            "file_path": "Strings.java",
+            "start_line": 1227,
+            "end_line": 1242
+          },
+          {
+            "file_path": "text/CompositeFormat.java",
+            "start_line": 14,
+            "end_line": 31
+          },
+          {
+            "file_path": "text/WordUtils.java",
+            "start_line": 402,
+            "end_line": 427
+          },
+          {
+            "file_path": "RegExUtils.java",
+            "start_line": 596,
+            "end_line": 613
+          },
+          {
+            "file_path": "text/StrMatcher.java",
+            "start_line": 408,
+            "end_line": 426
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "argument validation helpers and exception rules",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/Validate.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 214.588,
+        "results": [
+          {
+            "file_path": "Validate.java",
+            "start_line": 550,
+            "end_line": 565
+          },
+          {
+            "file_path": "time/FastDatePrinter.java",
+            "start_line": 1461,
+            "end_line": 1487
+          },
+          {
+            "file_path": "exception/ExceptionUtils.java",
+            "start_line": 1,
+            "end_line": 14
+          },
+          {
+            "file_path": "exception/ContextedRuntimeException.java",
+            "start_line": 233,
+            "end_line": 250
+          },
+          {
+            "file_path": "exception/ContextedException.java",
+            "start_line": 14,
+            "end_line": 32
+          },
+          {
+            "file_path": "exception/ExceptionContext.java",
+            "start_line": 14,
+            "end_line": 41
+          },
+          {
+            "file_path": "exception/UncheckedException.java",
+            "start_line": 14,
+            "end_line": 37
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "architecture",
+      "query": "reflection-based equals implementation",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/builder/EqualsBuilder.java"
+        },
+        {
+          "path": "src/main/java/org/apache/commons/lang3/ClassUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 209.903,
+        "results": [
+          {
+            "file_path": "builder/EqualsBuilder.java",
+            "start_line": 369,
+            "end_line": 391
+          },
+          {
+            "file_path": "reflect/TypeUtils.java",
+            "start_line": 481,
+            "end_line": 505
+          },
+          {
+            "file_path": "builder/Reflection.java",
+            "start_line": 37,
+            "end_line": 45
+          },
+          {
+            "file_path": "concurrent/package-info.java",
+            "start_line": 141,
+            "end_line": 161
+          },
+          {
+            "file_path": "StringUtils.java",
+            "start_line": 748,
+            "end_line": 768
+          },
+          {
+            "file_path": "tuple/Triple.java",
+            "start_line": 118,
+            "end_line": 137
+          },
+          {
+            "file_path": "builder/ReflectionDiffBuilder.java",
+            "start_line": 63,
+            "end_line": 86
+          },
+          {
+            "file_path": "reflect/MethodUtils.java",
+            "start_line": 501,
+            "end_line": 512
+          },
+          {
+            "file_path": "builder/CompareToBuilder.java",
+            "start_line": 74,
+            "end_line": 95
+          },
+          {
+            "file_path": "builder/DiffBuilder.java",
+            "start_line": 64,
+            "end_line": 93
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.6131471927654584,
+        "ndcg10": 0.6131471927654584,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "range object with inclusive bounds and comparator support",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/Range.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 217.562,
+        "results": [
+          {
+            "file_path": "Range.java",
+            "start_line": 103,
+            "end_line": 120
+          },
+          {
+            "file_path": "IntegerRange.java",
+            "start_line": 43,
+            "end_line": 58
+          },
+          {
+            "file_path": "LongRange.java",
+            "start_line": 43,
+            "end_line": 58
+          },
+          {
+            "file_path": "DoubleRange.java",
+            "start_line": 41,
+            "end_line": 56
+          },
+          {
+            "file_path": "compare/ObjectToStringComparator.java",
+            "start_line": 14,
+            "end_line": 47
+          },
+          {
+            "file_path": "CharRange.java",
+            "start_line": 187,
+            "end_line": 207
+          },
+          {
+            "file_path": "NumberRange.java",
+            "start_line": 14,
+            "end_line": 41
+          },
+          {
+            "file_path": "event/EventListenerSupport.java",
+            "start_line": 37,
+            "end_line": 54
+          },
+          {
+            "file_path": "ObjectUtils.java",
+            "start_line": 1054,
+            "end_line": 1071
+          },
+          {
+            "file_path": "mutable/MutableObject.java",
+            "start_line": 14,
+            "end_line": 41
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "symbol",
+      "query": "StringUtils",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/StringUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 210.966,
+        "results": [
+          {
+            "file_path": "StringUtils.java",
+            "start_line": 5872,
+            "end_line": 5885
+          },
+          {
+            "file_path": "StringEscapeUtils.java",
+            "start_line": 207,
+            "end_line": 219
+          },
+          {
+            "file_path": "RandomStringUtils.java",
+            "start_line": 45,
+            "end_line": 59
+          },
+          {
+            "file_path": "RegExUtils.java",
+            "start_line": 261,
+            "end_line": 280
+          },
+          {
+            "file_path": "stream/LangCollectors.java",
+            "start_line": 14,
+            "end_line": 38
+          },
+          {
+            "file_path": "exception/ExceptionUtils.java",
+            "start_line": 14,
+            "end_line": 36
+          },
+          {
+            "file_path": "text/StrTokenizer.java",
+            "start_line": 14,
+            "end_line": 36
+          },
+          {
+            "file_path": "builder/ToStringStyle.java",
+            "start_line": 14,
+            "end_line": 38
+          },
+          {
+            "file_path": "time/DurationFormatUtils.java",
+            "start_line": 14,
+            "end_line": 38
+          },
+          {
+            "file_path": "text/StrSubstitutor.java",
+            "start_line": 14,
+            "end_line": 37
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "architecture",
+      "query": "reflection equals builder internals",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/builder/EqualsBuilder.java",
+          "start_line": 179,
+          "end_line": 318
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 212.68,
+        "results": [
+          {
+            "file_path": "builder/EqualsBuilder.java",
+            "start_line": 369,
+            "end_line": 391
+          },
+          {
+            "file_path": "builder/ReflectionDiffBuilder.java",
+            "start_line": 159,
+            "end_line": 174
+          },
+          {
+            "file_path": "builder/ReflectionToStringBuilder.java",
+            "start_line": 69,
+            "end_line": 91
+          },
+          {
+            "file_path": "builder/Reflection.java",
+            "start_line": 14,
+            "end_line": 37
+          },
+          {
+            "file_path": "builder/DiffBuilder.java",
+            "start_line": 64,
+            "end_line": 93
+          },
+          {
+            "file_path": "builder/EqualsExclude.java",
+            "start_line": 1,
+            "end_line": 35
+          },
+          {
+            "file_path": "builder/CompareToBuilder.java",
+            "start_line": 74,
+            "end_line": 95
+          },
+          {
+            "file_path": "arch/Processor.java",
+            "start_line": 242,
+            "end_line": 254
+          },
+          {
+            "file_path": "builder/ToStringBuilder.java",
+            "start_line": 116,
+            "end_line": 138
+          },
+          {
+            "file_path": "StringUtils.java",
+            "start_line": 3654,
+            "end_line": 3672
+          }
+        ],
+        "ranks": [],
+        "best_rank": null,
+        "ndcg5": 0.0,
+        "ndcg10": 0.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "array utility operations and safe type conversion",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/ArrayUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 267.222,
+        "results": [
+          {
+            "file_path": "ArrayUtils.java",
+            "start_line": 4963,
+            "end_line": 4981
+          },
+          {
+            "file_path": "mutable/MutableByte.java",
+            "start_line": 297,
+            "end_line": 324
+          },
+          {
+            "file_path": "reflect/TypeUtils.java",
+            "start_line": 38,
+            "end_line": 63
+          },
+          {
+            "file_path": "Conversion.java",
+            "start_line": 14,
+            "end_line": 39
+          },
+          {
+            "file_path": "mutable/MutableFloat.java",
+            "start_line": 306,
+            "end_line": 330
+          },
+          {
+            "file_path": "mutable/MutableInt.java",
+            "start_line": 285,
+            "end_line": 309
+          },
+          {
+            "file_path": "mutable/MutableShort.java",
+            "start_line": 280,
+            "end_line": 308
+          },
+          {
+            "file_path": "ArrayFill.java",
+            "start_line": 168,
+            "end_line": 188
+          },
+          {
+            "file_path": "util/IterableStringTokenizer.java",
+            "start_line": 1,
+            "end_line": 14
+          },
+          {
+            "file_path": "mutable/MutableLong.java",
+            "start_line": 182,
+            "end_line": 203
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "null-safe object utility methods and identity helpers",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/ObjectUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 219.685,
+        "results": [
+          {
+            "file_path": "ObjectUtils.java",
+            "start_line": 842,
+            "end_line": 858
+          },
+          {
+            "file_path": "AnnotationUtils.java",
+            "start_line": 14,
+            "end_line": 35
+          },
+          {
+            "file_path": "reflect/MethodUtils.java",
+            "start_line": 316,
+            "end_line": 327
+          },
+          {
+            "file_path": "ClassUtils.java",
+            "start_line": 1136,
+            "end_line": 1151
+          },
+          {
+            "file_path": "SerializationUtils.java",
+            "start_line": 124,
+            "end_line": 136
+          },
+          {
+            "file_path": "concurrent/ConcurrentUtils.java",
+            "start_line": 356,
+            "end_line": 363
+          },
+          {
+            "file_path": "event/EventUtils.java",
+            "start_line": 14,
+            "end_line": 42
+          },
+          {
+            "file_path": "concurrent/ConstantInitializer.java",
+            "start_line": 36,
+            "end_line": 53
+          },
+          {
+            "file_path": "builder/HashCodeBuilder.java",
+            "start_line": 135,
+            "end_line": 157
+          },
+          {
+            "file_path": "package-info.java",
+            "start_line": 67,
+            "end_line": 84
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "boolean conversion and parsing helpers",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/BooleanUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 210.778,
+        "results": [
+          {
+            "file_path": "BooleanUtils.java",
+            "start_line": 115,
+            "end_line": 127
+          },
+          {
+            "file_path": "Conversion.java",
+            "start_line": 53,
+            "end_line": 68
+          },
+          {
+            "file_path": "time/FastDateParser.java",
+            "start_line": 373,
+            "end_line": 403
+          },
+          {
+            "file_path": "text/StrBuilder.java",
+            "start_line": 1819,
+            "end_line": 1844
+          },
+          {
+            "file_path": "builder/EqualsBuilder.java",
+            "start_line": 391,
+            "end_line": 417
+          },
+          {
+            "file_path": "time/DateParser.java",
+            "start_line": 85,
+            "end_line": 98
+          },
+          {
+            "file_path": "math/NumberUtils.java",
+            "start_line": 569,
+            "end_line": 592
+          },
+          {
+            "file_path": "mutable/MutableBoolean.java",
+            "start_line": 67,
+            "end_line": 92
+          },
+          {
+            "file_path": "text/CompositeFormat.java",
+            "start_line": 81,
+            "end_line": 106
+          },
+          {
+            "file_path": "time/DateUtils.java",
+            "start_line": 1325,
+            "end_line": 1336
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "number parsing with defaults and range checks",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/math/NumberUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 215.777,
+        "results": [
+          {
+            "file_path": "math/NumberUtils.java",
+            "start_line": 756,
+            "end_line": 776
+          },
+          {
+            "file_path": "Range.java",
+            "start_line": 426,
+            "end_line": 446
+          },
+          {
+            "file_path": "DoubleRange.java",
+            "start_line": 14,
+            "end_line": 41
+          },
+          {
+            "file_path": "IntegerRange.java",
+            "start_line": 14,
+            "end_line": 43
+          },
+          {
+            "file_path": "NumberRange.java",
+            "start_line": 14,
+            "end_line": 41
+          },
+          {
+            "file_path": "LongRange.java",
+            "start_line": 14,
+            "end_line": 43
+          },
+          {
+            "file_path": "time/FastDateParser.java",
+            "start_line": 373,
+            "end_line": 403
+          },
+          {
+            "file_path": "concurrent/EventCountCircuitBreaker.java",
+            "start_line": 333,
+            "end_line": 346
+          },
+          {
+            "file_path": "CharRange.java",
+            "start_line": 253,
+            "end_line": 272
+          },
+          {
+            "file_path": "JavaVersion.java",
+            "start_line": 332,
+            "end_line": 360
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "exception cause chain traversal and stack trace utilities",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/exception/ExceptionUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 217.921,
+        "results": [
+          {
+            "file_path": "exception/ExceptionUtils.java",
+            "start_line": 711,
+            "end_line": 731
+          },
+          {
+            "file_path": "util/IterableStringTokenizer.java",
+            "start_line": 1,
+            "end_line": 14
+          },
+          {
+            "file_path": "exception/ContextedException.java",
+            "start_line": 32,
+            "end_line": 57
+          },
+          {
+            "file_path": "concurrent/ConcurrentException.java",
+            "start_line": 57,
+            "end_line": 75
+          },
+          {
+            "file_path": "util/FluentBitSet.java",
+            "start_line": 14,
+            "end_line": 42
+          },
+          {
+            "file_path": "concurrent/ConcurrentUtils.java",
+            "start_line": 206,
+            "end_line": 222
+          },
+          {
+            "file_path": "exception/ContextedRuntimeException.java",
+            "start_line": 32,
+            "end_line": 57
+          },
+          {
+            "file_path": "concurrent/ConcurrentRuntimeException.java",
+            "start_line": 57,
+            "end_line": 71
+          },
+          {
+            "file_path": "exception/CloneFailedException.java",
+            "start_line": 41,
+            "end_line": 57
+          },
+          {
+            "file_path": "exception/UncheckedException.java",
+            "start_line": 14,
+            "end_line": 37
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "toString builder for human-readable object descriptions",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/builder/ToStringBuilder.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 301.411,
+        "results": [
+          {
+            "file_path": "builder/ToStringBuilder.java",
+            "start_line": 138,
+            "end_line": 154
+          },
+          {
+            "file_path": "builder/ReflectionToStringBuilder.java",
+            "start_line": 412,
+            "end_line": 427
+          },
+          {
+            "file_path": "text/StrBuilder.java",
+            "start_line": 2485,
+            "end_line": 2506
+          },
+          {
+            "file_path": "builder/DiffResult.java",
+            "start_line": 152,
+            "end_line": 178
+          },
+          {
+            "file_path": "ObjectUtils.java",
+            "start_line": 829,
+            "end_line": 842
+          },
+          {
+            "file_path": "builder/ToStringStyle.java",
+            "start_line": 1389,
+            "end_line": 1413
+          },
+          {
+            "file_path": "builder/Diffable.java",
+            "start_line": 28,
+            "end_line": 50
+          },
+          {
+            "file_path": "builder/ReflectionDiffBuilder.java",
+            "start_line": 63,
+            "end_line": 86
+          },
+          {
+            "file_path": "reflect/MethodUtils.java",
+            "start_line": 614,
+            "end_line": 619
+          },
+          {
+            "file_path": "Strings.java",
+            "start_line": 142,
+            "end_line": 161
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "hash code builder for consistent hashCode implementation",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/builder/HashCodeBuilder.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 288.077,
+        "results": [
+          {
+            "file_path": "builder/HashCodeBuilder.java",
+            "start_line": 526,
+            "end_line": 542
+          },
+          {
+            "file_path": "builder/HashCodeExclude.java",
+            "start_line": 1,
+            "end_line": 35
+          },
+          {
+            "file_path": "builder/EqualsBuilder.java",
+            "start_line": 37,
+            "end_line": 51
+          },
+          {
+            "file_path": "builder/IDKey.java",
+            "start_line": 66,
+            "end_line": 75
+          },
+          {
+            "file_path": "builder/CompareToBuilder.java",
+            "start_line": 308,
+            "end_line": 328
+          },
+          {
+            "file_path": "text/StrBuilder.java",
+            "start_line": 1965,
+            "end_line": 1996
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "immutable pair container for two related values",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/tuple/Pair.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 219.428,
+        "results": [
+          {
+            "file_path": "tuple/ImmutablePair.java",
+            "start_line": 86,
+            "end_line": 105
+          },
+          {
+            "file_path": "tuple/Pair.java",
+            "start_line": 77,
+            "end_line": 100
+          },
+          {
+            "file_path": "tuple/MutablePair.java",
+            "start_line": 65,
+            "end_line": 86
+          },
+          {
+            "file_path": "exception/DefaultExceptionContext.java",
+            "start_line": 38,
+            "end_line": 67
+          },
+          {
+            "file_path": "stream/Streams.java",
+            "start_line": 336,
+            "end_line": 348
+          }
+        ],
+        "ranks": [
+          2
+        ],
+        "best_rank": 2,
+        "ndcg5": 0.6309297535714575,
+        "ndcg10": 0.6309297535714575,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "triple container for three related values",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/tuple/Triple.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 216.281,
+        "results": [
+          {
+            "file_path": "tuple/Triple.java",
+            "start_line": 60,
+            "end_line": 79
+          },
+          {
+            "file_path": "tuple/ImmutableTriple.java",
+            "start_line": 14,
+            "end_line": 38
+          },
+          {
+            "file_path": "tuple/MutableTriple.java",
+            "start_line": 65,
+            "end_line": 82
+          },
+          {
+            "file_path": "mutable/MutableLong.java",
+            "start_line": 272,
+            "end_line": 300
+          },
+          {
+            "file_path": "math/NumberUtils.java",
+            "start_line": 811,
+            "end_line": 844
+          },
+          {
+            "file_path": "mutable/MutableInt.java",
+            "start_line": 227,
+            "end_line": 247
+          },
+          {
+            "file_path": "math/IEEE754rUtils.java",
+            "start_line": 112,
+            "end_line": 138
+          },
+          {
+            "file_path": "stream/Streams.java",
+            "start_line": 336,
+            "end_line": 348
+          },
+          {
+            "file_path": "mutable/MutableFloat.java",
+            "start_line": 306,
+            "end_line": 330
+          },
+          {
+            "file_path": "mutable/MutableByte.java",
+            "start_line": 240,
+            "end_line": 265
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "Java runtime and OS system property helpers",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/SystemUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 208.406,
+        "results": [
+          {
+            "file_path": "SystemUtils.java",
+            "start_line": 607,
+            "end_line": 623
+          },
+          {
+            "file_path": "SystemProperties.java",
+            "start_line": 2406,
+            "end_line": 2427
+          },
+          {
+            "file_path": "JavaVersion.java",
+            "start_line": 14,
+            "end_line": 50
+          },
+          {
+            "file_path": "RuntimeEnvironment.java",
+            "start_line": 14,
+            "end_line": 44
+          },
+          {
+            "file_path": "text/translate/JavaUnicodeEscaper.java",
+            "start_line": 14,
+            "end_line": 33
+          },
+          {
+            "file_path": "exception/ContextedRuntimeException.java",
+            "start_line": 14,
+            "end_line": 32
+          },
+          {
+            "file_path": "concurrent/ConcurrentRuntimeException.java",
+            "start_line": 14,
+            "end_line": 34
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "architecture",
+      "query": "how EqualsBuilder and HashCodeBuilder enforce value equality contracts",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/builder/EqualsBuilder.java"
+        },
+        {
+          "path": "src/main/java/org/apache/commons/lang3/builder/HashCodeBuilder.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 365.589,
+        "results": [
+          {
+            "file_path": "builder/EqualsBuilder.java",
+            "start_line": 71,
+            "end_line": 92
+          },
+          {
+            "file_path": "builder/HashCodeBuilder.java",
+            "start_line": 100,
+            "end_line": 122
+          },
+          {
+            "file_path": "builder/CompareToBuilder.java",
+            "start_line": 450,
+            "end_line": 477
+          },
+          {
+            "file_path": "builder/HashCodeExclude.java",
+            "start_line": 1,
+            "end_line": 35
+          }
+        ],
+        "ranks": [
+          1,
+          2
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "symbol",
+      "query": "ArrayUtils",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/ArrayUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 203.978,
+        "results": [
+          {
+            "file_path": "ArrayUtils.java",
+            "start_line": 53,
+            "end_line": 85
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "symbol",
+      "query": "ExceptionUtils",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/exception/ExceptionUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 198.816,
+        "results": [
+          {
+            "file_path": "exception/ExceptionUtils.java",
+            "start_line": 36,
+            "end_line": 66
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "symbol",
+      "query": "ObjectUtils",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/ObjectUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 197.839,
+        "results": [
+          {
+            "file_path": "ObjectUtils.java",
+            "start_line": 38,
+            "end_line": 62
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "commons-lang",
+      "language": "java",
+      "category": "semantic",
+      "query": "class utility methods for reflection and package navigation",
+      "targets": [
+        {
+          "path": "src/main/java/org/apache/commons/lang3/ClassUtils.java"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 219.834,
+        "results": [
+          {
+            "file_path": "ClassUtils.java",
+            "start_line": 759,
+            "end_line": 781
+          },
+          {
+            "file_path": "ClassPathUtils.java",
+            "start_line": 14,
+            "end_line": 46
+          },
+          {
+            "file_path": "reflect/ConstructorUtils.java",
+            "start_line": 14,
+            "end_line": 34
+          },
+          {
+            "file_path": "ClassLoaderUtils.java",
+            "start_line": 14,
+            "end_line": 47
+          },
+          {
+            "file_path": "reflect/MethodUtils.java",
+            "start_line": 449,
+            "end_line": 463
+          },
+          {
+            "file_path": "reflect/InheritanceUtils.java",
+            "start_line": 14,
+            "end_line": 37
+          },
+          {
+            "file_path": "event/EventUtils.java",
+            "start_line": 14,
+            "end_line": 42
+          },
+          {
+            "file_path": "concurrent/ConcurrentUtils.java",
+            "start_line": 356,
+            "end_line": 363
+          },
+          {
+            "file_path": "AnnotationUtils.java",
+            "start_line": 14,
+            "end_line": 35
+          },
+          {
+            "file_path": "builder/ToStringBuilder.java",
+            "start_line": 14,
+            "end_line": 34
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "architecture",
+      "query": "how ZodType base class parses and validates input values",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/schemas.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 276.299,
+        "results": [
+          {
+            "file_path": "v4/core/parse.ts",
+            "start_line": 110,
+            "end_line": 129
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 3845,
+            "end_line": 3861
+          },
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 118,
+            "end_line": 142
+          },
+          {
+            "file_path": "v3/types.ts",
+            "start_line": 158,
+            "end_line": 184
+          },
+          {
+            "file_path": "v4/core/core.ts",
+            "start_line": 100,
+            "end_line": 118
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 39,
+            "end_line": 57
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 20,
+            "end_line": 39
+          },
+          {
+            "file_path": "v4/core/registries.ts",
+            "start_line": 1,
+            "end_line": 23
+          },
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1338,
+            "end_line": 1363
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 104,
+            "end_line": 118
+          }
+        ],
+        "ranks": [
+          2
+        ],
+        "best_rank": 2,
+        "ndcg5": 0.6309297535714575,
+        "ndcg10": 0.6309297535714575,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "architecture",
+      "query": "core public API functions for building schemas",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/api.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 207.942,
+        "results": [
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1338,
+            "end_line": 1363
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 151,
+            "end_line": 163
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 62,
+            "end_line": 78
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 14,
+            "end_line": 27
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 1,
+            "end_line": 26
+          },
+          {
+            "file_path": "v4/core/core.ts",
+            "start_line": 17,
+            "end_line": 46
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 113,
+            "end_line": 131
+          },
+          {
+            "file_path": "v4/core/parse.ts",
+            "start_line": 89,
+            "end_line": 108
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 804,
+            "end_line": 826
+          },
+          {
+            "file_path": "v4/core/registries.ts",
+            "start_line": 79,
+            "end_line": 99
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "ZodError structure and issue formatting",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/errors.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 275.147,
+        "results": [
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 283,
+            "end_line": 292
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 1287,
+            "end_line": 1294
+          },
+          {
+            "file_path": "v4/core/checks.ts",
+            "start_line": 244,
+            "end_line": 264
+          },
+          {
+            "file_path": "v4/core/parse.ts",
+            "start_line": 54,
+            "end_line": 73
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 39,
+            "end_line": 57
+          },
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1606,
+            "end_line": 1621
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "v4/core/regexes.ts",
+            "start_line": 1,
+            "end_line": 15
+          },
+          {
+            "file_path": "v4/core/registries.ts",
+            "start_line": 1,
+            "end_line": 23
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 1,
+            "end_line": 14
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "ZodCheck and check execution pipeline for string min max and number range validations",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/checks.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 281.979,
+        "results": [
+          {
+            "file_path": "v4/core/checks.ts",
+            "start_line": 1269,
+            "end_line": 1294
+          },
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 938,
+            "end_line": 964
+          },
+          {
+            "file_path": "v4/core/zsf.ts",
+            "start_line": 236,
+            "end_line": 271
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 2823,
+            "end_line": 2839
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 27,
+            "end_line": 40
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 572,
+            "end_line": 588
+          },
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 419,
+            "end_line": 438
+          },
+          {
+            "file_path": "v4/core/regexes.ts",
+            "start_line": 129,
+            "end_line": 146
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 1,
+            "end_line": 21
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 14,
+            "end_line": 27
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "JSON Schema to Zod schema conversion",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/classic/from-json-schema.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 217.671,
+        "results": [
+          {
+            "file_path": "v4/classic/from-json-schema.ts",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 46,
+            "end_line": 68
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 101,
+            "end_line": 113
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 235,
+            "end_line": 252
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 1,
+            "end_line": 26
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 207,
+            "end_line": 225
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 151,
+            "end_line": 163
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 2364,
+            "end_line": 2393
+          },
+          {
+            "file_path": "v4/mini/schemas.ts",
+            "start_line": 1810,
+            "end_line": 1840
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 1,
+            "end_line": 28
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "ZodObject shape definition and object schema",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/classic/schemas.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 280.125,
+        "results": [
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 1177,
+            "end_line": 1192
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 1861,
+            "end_line": 1884
+          },
+          {
+            "file_path": "v4/mini/schemas.ts",
+            "start_line": 816,
+            "end_line": 836
+          },
+          {
+            "file_path": "v4/classic/from-json-schema.ts",
+            "start_line": 390,
+            "end_line": 409
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 292,
+            "end_line": 316
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 669,
+            "end_line": 693
+          },
+          {
+            "file_path": "v3/types.ts",
+            "start_line": 2452,
+            "end_line": 2471
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 582,
+            "end_line": 598
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 1,
+            "end_line": 21
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 30,
+            "end_line": 46
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "union and discriminated union schema types",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/api.ts"
+        },
+        {
+          "path": "packages/zod/src/v4/core/schemas.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 207.586,
+        "results": [
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1202,
+            "end_line": 1224
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 2064,
+            "end_line": 2068
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 1,
+            "end_line": 14
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 119,
+            "end_line": 148
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 1,
+            "end_line": 26
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 1390,
+            "end_line": 1416
+          },
+          {
+            "file_path": "v3/benchmarks/discriminatedUnion.ts",
+            "start_line": 1,
+            "end_line": 34
+          },
+          {
+            "file_path": "v4/mini/schemas.ts",
+            "start_line": 1049,
+            "end_line": 1070
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 39,
+            "end_line": 57
+          }
+        ],
+        "ranks": [
+          1,
+          2
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "optional and nullable type wrappers",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/api.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 204.854,
+        "results": [
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 252,
+            "end_line": 277
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 2534,
+            "end_line": 2555
+          },
+          {
+            "file_path": "v3/types.ts",
+            "start_line": 5105,
+            "end_line": 5135
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 1,
+            "end_line": 27
+          },
+          {
+            "file_path": "v4/core/registries.ts",
+            "start_line": 23,
+            "end_line": 27
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 422,
+            "end_line": 443
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 1,
+            "end_line": 26
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 1,
+            "end_line": 28
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 119,
+            "end_line": 148
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 209,
+            "end_line": 225
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "z.transform and z.pipe for chaining Zod output transformations",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/api.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 210.367,
+        "results": [
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1071,
+            "end_line": 1090
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 4488,
+            "end_line": 4536
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 2393,
+            "end_line": 2410
+          },
+          {
+            "file_path": "v4/mini/schemas.ts",
+            "start_line": 1623,
+            "end_line": 1642
+          },
+          {
+            "file_path": "v4/core/zsf.ts",
+            "start_line": 90,
+            "end_line": 112
+          },
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 170,
+            "end_line": 195
+          },
+          {
+            "file_path": "v4/core/core.ts",
+            "start_line": 80,
+            "end_line": 100
+          },
+          {
+            "file_path": "v4/core/regexes.ts",
+            "start_line": 146,
+            "end_line": 164
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 14,
+            "end_line": 27
+          },
+          {
+            "file_path": "v4/core/checks.ts",
+            "start_line": 1066,
+            "end_line": 1093
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "architecture",
+      "query": "how safeParse returns a success/error result without throwing",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/parse.ts"
+        },
+        {
+          "path": "packages/zod/src/v4/core/schemas.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 266.425,
+        "results": [
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 298,
+            "end_line": 317
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 905,
+            "end_line": 930
+          },
+          {
+            "file_path": "v4/core/parse.ts",
+            "start_line": 54,
+            "end_line": 73
+          },
+          {
+            "file_path": "v4/core/checks.ts",
+            "start_line": 1,
+            "end_line": 17
+          },
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 340,
+            "end_line": 352
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 14,
+            "end_line": 27
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 26,
+            "end_line": 48
+          },
+          {
+            "file_path": "v4/core/regexes.ts",
+            "start_line": 15,
+            "end_line": 24
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 39,
+            "end_line": 57
+          },
+          {
+            "file_path": "v4/core/tests/locales/uz.test.ts",
+            "start_line": 31,
+            "end_line": 54
+          }
+        ],
+        "ranks": [
+          3,
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.9197207891481876,
+        "ndcg10": 0.9197207891481876,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "architecture",
+      "query": "how .refine and .superRefine add custom validation to a schema via the public API",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/api.ts"
+        },
+        {
+          "path": "packages/zod/src/v4/core/checks.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 292.734,
+        "results": [
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1621,
+            "end_line": 1638
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 151,
+            "end_line": 163
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 2315,
+            "end_line": 2338
+          },
+          {
+            "file_path": "v4/mini/schemas.ts",
+            "start_line": 1758,
+            "end_line": 1787
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 582,
+            "end_line": 598
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 119,
+            "end_line": 148
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 39,
+            "end_line": 57
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 375,
+            "end_line": 393
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 76,
+            "end_line": 94
+          },
+          {
+            "file_path": "v4/core/registries.ts",
+            "start_line": 79,
+            "end_line": 99
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.6131471927654584,
+        "ndcg10": 0.6131471927654584,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "classic Zod v4 array and tuple schema types",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/classic/schemas.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 204.64,
+        "results": [
+          {
+            "file_path": "v4/classic/from-json-schema.ts",
+            "start_line": 213,
+            "end_line": 239
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 2272,
+            "end_line": 2291
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 3508,
+            "end_line": 3516
+          },
+          {
+            "file_path": "v4/mini/schemas.ts",
+            "start_line": 1840,
+            "end_line": 1860
+          },
+          {
+            "file_path": "v3/types.ts",
+            "start_line": 3441,
+            "end_line": 3468
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 375,
+            "end_line": 393
+          },
+          {
+            "file_path": "v4/classic/compat.ts",
+            "start_line": 46,
+            "end_line": 71
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 14,
+            "end_line": 27
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 30,
+            "end_line": 46
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 39,
+            "end_line": 57
+          }
+        ],
+        "ranks": [
+          2
+        ],
+        "best_rank": 2,
+        "ndcg5": 0.6309297535714575,
+        "ndcg10": 0.6309297535714575,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "classic Zod v4 string schema with built-in validations",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/classic/schemas.ts"
+        },
+        {
+          "path": "packages/zod/src/v4/core/checks.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 202.729,
+        "results": [
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 289,
+            "end_line": 305
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 134,
+            "end_line": 151
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 1,
+            "end_line": 28
+          },
+          {
+            "file_path": "v4/classic/from-json-schema.ts",
+            "start_line": 1,
+            "end_line": 25
+          },
+          {
+            "file_path": "v4/mini/schemas.ts",
+            "start_line": 1840,
+            "end_line": 1860
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 84,
+            "end_line": 104
+          },
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1071,
+            "end_line": 1090
+          },
+          {
+            "file_path": "v4/classic/tests/string.test.ts",
+            "start_line": 38,
+            "end_line": 68
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 30,
+            "end_line": 46
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 1,
+            "end_line": 21
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 0.6131471927654584,
+        "ndcg10": 0.6131471927654584,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "v3 compatibility error types and ZodError",
+      "targets": [
+        {
+          "path": "packages/zod/src/v3/errors.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 271.648,
+        "results": [
+          {
+            "file_path": "v3/ZodError.ts",
+            "start_line": 194,
+            "end_line": 223
+          },
+          {
+            "file_path": "v3/types.ts",
+            "start_line": 4644,
+            "end_line": 4674
+          },
+          {
+            "file_path": "v3/external.ts",
+            "start_line": 1,
+            "end_line": 7
+          },
+          {
+            "file_path": "v3/errors.ts",
+            "start_line": 1,
+            "end_line": 14
+          },
+          {
+            "file_path": "v4/classic/errors.ts",
+            "start_line": 1,
+            "end_line": 15
+          },
+          {
+            "file_path": "v3/locales/en.ts",
+            "start_line": 1,
+            "end_line": 19
+          },
+          {
+            "file_path": "v3/standard-schema.ts",
+            "start_line": 11,
+            "end_line": 40
+          },
+          {
+            "file_path": "v3/benchmarks/datetime.ts",
+            "start_line": 30,
+            "end_line": 57
+          },
+          {
+            "file_path": "v3/benchmarks/primitives.ts",
+            "start_line": 116,
+            "end_line": 147
+          },
+          {
+            "file_path": "v3/benchmarks/string.ts",
+            "start_line": 1,
+            "end_line": 33
+          }
+        ],
+        "ranks": [
+          4
+        ],
+        "best_rank": 4,
+        "ndcg5": 0.43067655807339306,
+        "ndcg10": 0.43067655807339306,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "z.record and z.map schema builders for key-value types",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/api.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 206.966,
+        "results": [
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 34,
+            "end_line": 50
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 430,
+            "end_line": 444
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 2740,
+            "end_line": 2754
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 27,
+            "end_line": 44
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 1488,
+            "end_line": 1507
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 1,
+            "end_line": 21
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 95,
+            "end_line": 119
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 26,
+            "end_line": 48
+          },
+          {
+            "file_path": "v4/core/registries.ts",
+            "start_line": 79,
+            "end_line": 99
+          },
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 1,
+            "end_line": 31
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "ZodDefault and ZodCatch schema wrappers that supply fallback values on parse failure",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/api.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 368.374,
+        "results": [
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1484,
+            "end_line": 1510
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 112,
+            "end_line": 134
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 514,
+            "end_line": 531
+          },
+          {
+            "file_path": "v4/core/parse.ts",
+            "start_line": 18,
+            "end_line": 39
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 1901,
+            "end_line": 1919
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 321,
+            "end_line": 352
+          },
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 229,
+            "end_line": 251
+          },
+          {
+            "file_path": "v4/core/zsf.ts",
+            "start_line": 90,
+            "end_line": 112
+          },
+          {
+            "file_path": "v4/core/checks.ts",
+            "start_line": 1066,
+            "end_line": 1093
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 804,
+            "end_line": 826
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "semantic",
+      "query": "enum schema types for literal value sets",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/api.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 206.002,
+        "results": [
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1363,
+            "end_line": 1386
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 3041,
+            "end_line": 3063
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 168,
+            "end_line": 179
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 27,
+            "end_line": 44
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 466,
+            "end_line": 479
+          },
+          {
+            "file_path": "v4/core/json-schema.ts",
+            "start_line": 119,
+            "end_line": 148
+          },
+          {
+            "file_path": "v4/classic/from-json-schema.ts",
+            "start_line": 213,
+            "end_line": 239
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 1,
+            "end_line": 26
+          },
+          {
+            "file_path": "v4/core/standard-schema.ts",
+            "start_line": 39,
+            "end_line": 57
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 1636,
+            "end_line": 1656
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "symbol",
+      "query": "ZodType",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/schemas.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 196.626,
+        "results": [
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 2396,
+            "end_line": 2400
+          },
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 20,
+            "end_line": 39
+          },
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1245,
+            "end_line": 1264
+          },
+          {
+            "file_path": "v4/core/core.ts",
+            "start_line": 100,
+            "end_line": 118
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 84,
+            "end_line": 104
+          },
+          {
+            "file_path": "v4/core/zsf.ts",
+            "start_line": 31,
+            "end_line": 62
+          },
+          {
+            "file_path": "v4/core/checks.ts",
+            "start_line": 1,
+            "end_line": 17
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 430,
+            "end_line": 444
+          },
+          {
+            "file_path": "v4/core/parse.ts",
+            "start_line": 1,
+            "end_line": 18
+          },
+          {
+            "file_path": "v4/core/json-schema-generator.ts",
+            "start_line": 76,
+            "end_line": 94
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "symbol",
+      "query": "ZodError",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/core/errors.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 198.625,
+        "results": [
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 229,
+            "end_line": 251
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 1287,
+            "end_line": 1294
+          },
+          {
+            "file_path": "v4/core/checks.ts",
+            "start_line": 871,
+            "end_line": 894
+          },
+          {
+            "file_path": "v4/core/parse.ts",
+            "start_line": 18,
+            "end_line": 39
+          },
+          {
+            "file_path": "v4/core/to-json-schema.ts",
+            "start_line": 514,
+            "end_line": 518
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 168,
+            "end_line": 188
+          },
+          {
+            "file_path": "v4/core/core.ts",
+            "start_line": 118,
+            "end_line": 137
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 905,
+            "end_line": 930
+          },
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 21,
+            "end_line": 34
+          },
+          {
+            "file_path": "v4/classic/errors.ts",
+            "start_line": 1,
+            "end_line": 15
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    },
+    {
+      "repo": "zod",
+      "language": "typescript",
+      "category": "symbol",
+      "query": "ZodObject",
+      "targets": [
+        {
+          "path": "packages/zod/src/v4/classic/schemas.ts"
+        }
+      ],
+      "result": {
+        "error": null,
+        "elapsed_ms": 193.311,
+        "results": [
+          {
+            "file_path": "v4/classic/schemas.ts",
+            "start_line": 1177,
+            "end_line": 1192
+          },
+          {
+            "file_path": "v4/core/schemas.ts",
+            "start_line": 1861,
+            "end_line": 1884
+          },
+          {
+            "file_path": "v4/core/api.ts",
+            "start_line": 1292,
+            "end_line": 1316
+          },
+          {
+            "file_path": "v4/core/util.ts",
+            "start_line": 693,
+            "end_line": 709
+          },
+          {
+            "file_path": "v4/core/json-schema-processors.ts",
+            "start_line": 292,
+            "end_line": 316
+          },
+          {
+            "file_path": "v4/core/errors.ts",
+            "start_line": 170,
+            "end_line": 195
+          },
+          {
+            "file_path": "v4/core/zsf.ts",
+            "start_line": 62,
+            "end_line": 90
+          },
+          {
+            "file_path": "v4/core/checks.ts",
+            "start_line": 1093,
+            "end_line": 1117
+          },
+          {
+            "file_path": "v4/core/config.ts",
+            "start_line": 1,
+            "end_line": 16
+          },
+          {
+            "file_path": "v3/types.ts",
+            "start_line": 2452,
+            "end_line": 2471
+          }
+        ],
+        "ranks": [
+          1
+        ],
+        "best_rank": 1,
+        "ndcg5": 1.0,
+        "ndcg10": 1.0,
+        "duplicate_files": false
+      }
+    }
+  ]
+}

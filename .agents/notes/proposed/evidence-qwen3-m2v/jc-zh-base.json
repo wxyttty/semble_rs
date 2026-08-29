@@ -1,0 +1,908 @@
+{
+  "summary": {
+    "label": "jc-zh-base",
+    "queries": 50,
+    "total": 158.0,
+    "pct": 52.7,
+    "top1_hit": 16,
+    "top5_any": 29,
+    "top5_full": 26,
+    "trapped": 0
+  },
+  "rows": [
+    {
+      "id": "A01",
+      "query": "仓储业务状态机在哪个文件定义？它依赖哪个状态枚举？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseStatusChangedEvent.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigServiceImpl.java"
+      ]
+    },
+    {
+      "id": "A02",
+      "query": "基于 Redis 的幂等服务实现在哪个文件？它的默认 key 过期时间是多久？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisIdempotencyService.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisIdempotencyService.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-protection/src/main/java/com/fjxhfx/jcfx/framework/idempotent/core/redis/IdempotentRedisDAO.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/IdempotencyService.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-redis/src/main/java/com/fjxhfx/jcfx/framework/redis/core/TimeoutRedisCacheManager.java",
+        ".trellis/.template-hashes.json"
+      ]
+    },
+    {
+      "id": "A03",
+      "query": "网关中校验访问令牌的过滤器类叫什么？文件路径是？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/security/TokenAuthenticationFilter.java",
+      "top5_files": [
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/security/TokenAuthenticationFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/logging/AccessLogFilter.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-web/src/main/java/com/fjxhfx/jcfx/framework/apilog/config/JcfxApiLogAutoConfiguration.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/filter/TokenAuthenticationFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/grey/GrayReactiveLoadBalancerClientFilter.java"
+      ]
+    },
+    {
+      "id": "A04",
+      "query": "前端把时间戳转换成「刚刚 / 几分钟前」这类相对描述的函数是哪个？在哪个文件？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-admin/src/utils/formatTime.ts",
+      "top5_files": [
+        "jcfx-admin/src/utils/formatTime.ts",
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/util/date/DateUtils.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-web/src/main/java/com/fjxhfx/jcfx/framework/jackson/core/databind/TimestampLocalDateTimeDeserializer.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/mysql/file/FileConfigMapper.java",
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/util/date/LocalDateTimeUtils.java"
+      ]
+    },
+    {
+      "id": "A05",
+      "query": "仓储领域的抽象服务基类在哪个文件？它注入了哪个事件发布器？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 1.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/api/exception/WarehouseException.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/api/exception/WarehouseException.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileServiceImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisEventAuditService.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-redis/src/main/java/com/fjxhfx/jcfx/framework/redis/config/JcfxRedisAutoConfiguration.java"
+      ]
+    },
+    {
+      "id": "B01",
+      "query": "哪些业务服务用到了 WarehouseEventPublisher 来发布仓储事件？列出实现类。",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/WarehouseEventPublisher.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseBaseEvent.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/config/JcfxDeptDataPermissionAutoConfiguration.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/impl/WarehouseEventPublisherImpl.java"
+      ]
+    },
+    {
+      "id": "B02",
+      "query": "EventIdempotencyManager 被哪些地方使用？给出使用它的事件处理类。",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseStatusChangedEventHandler.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/core/util/DataPermissionUtils.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-org-data-permission/src/main/java/com/fjxhfx/jcfx/framework/orgdatapermission/core/handler/OrgDataPermissionHandler.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java"
+      ]
+    },
+    {
+      "id": "B03",
+      "query": "前端 图书流水 相关的 api 文件对应后端哪个 Controller？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/controller/admin/BookFlowReportController.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/controller/admin/BookFlowReportController.java",
+        "jcfx-admin/src/api/wl/bookFlow.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/combination/api/wl/report/bookflow/enums/BookFlowTabEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/controller/admin/storeflowaccount/StoreFlowAccountController.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/controller/admin/store/StoreController.java"
+      ]
+    },
+    {
+      "id": "B04",
+      "query": "BusinessStateManager 在哪定义？哪个服务实现用到了它？",
+      "top1_score": 2,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java"
+      ]
+    },
+    {
+      "id": "B05",
+      "query": "前端管理仓库选择状态的 pinia store 是哪个？它依赖哪个 api 模块？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/enums/MoveStoreStatusEnum.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/enums/MoveStoreStatusEnum.java",
+        "jcfx-admin/src/api/wl/store/index.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/instoreplan/WLInStorePlanStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/controller/admin/store/StoreController.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/controller/admin/store/CurUserStoreController.java"
+      ]
+    },
+    {
+      "id": "C01",
+      "query": "后端业务代码只允许改哪个模块？哪份文档写明了这条约束？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/api/sms/SmsCodeApiImpl.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/api/sms/SmsCodeApiImpl.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/sms/SmsCodeApi.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/api/exception/WarehouseException.java",
+        ".zread/wiki/versions/2026-06-28-152238/2-kuai-su-qi-dong-ben-di-kai-fa-huan-jing-da-jian-yu-yun-xing.md",
+        ".trellis/tasks/archive/03-24-return-supplier-mvp/prd.md"
+      ]
+    },
+    {
+      "id": "C02",
+      "query": "MySQL 表和 SQL Server 表的 DO 基类、Mapper 基类分别该继承什么？写在哪？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 1.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/WarehouseSqlServerStatisticsMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/carrydt/SqlServerEndCarryMapper.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/mysql/codegen/CodegenColumnMapper.java"
+      ]
+    },
+    {
+      "id": "C03",
+      "query": "项目怎么区分 MySQL 与 SQL Server 数据源？读写各用什么注解？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/dataobject/store/StoreDO.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/mysql/store/CurUserStoreMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/dispatch/strategy/DataSourceStrategy.java"
+      ]
+    },
+    {
+      "id": "C04",
+      "query": "前后端实体、请求、服务的命名约定分别是什么？在哪份文档里规定？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/BaseWarehouseController.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/BaseWarehouseController.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/AbstractWarehouseController.java",
+        ".zread/wiki/versions/2026-06-28-152238/2-kuai-su-qi-dong-ben-di-kai-fa-huan-jing-da-jian-yu-yun-xing.md",
+        ".zread/wiki/versions/2026-06-30-104936/4-duo-huan-jing-pei-zhi-ti-xi-qian-duan-env-yu-hou-duan-bootstrap-yaml-lian-dong.md",
+        ".agents/skills/communicating-concisely/SKILL.md"
+      ]
+    },
+    {
+      "id": "C05",
+      "query": "后端有哪些模块是禁止修改的？分别承担什么职责？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/core/rule/dept/DeptDataPermissionRule.java",
+      "top5_files": [
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/core/rule/dept/DeptDataPermissionRule.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/config/JcfxDeptDataPermissionAutoConfiguration.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/core/rule/DataPermissionRule.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/permission/PermissionApi.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/api/permission/PermissionApiImpl.java"
+      ]
+    },
+    {
+      "id": "D01",
+      "query": "前端认为接口成功的返回码是多少？在哪个文件配置？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/file/FileConfigDO.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/file/FileConfigDO.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/controller/admin/file/FileConfigController.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/framework/rpc/config/RpcConfiguration.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/controller/admin/file/vo/file/FileCreateReqVO.java",
+        "jcfx-admin/src/views/system/notify/template/NotifyTemplateForm.vue"
+      ]
+    },
+    {
+      "id": "D02",
+      "query": "前端请求超时时间在哪里配置？由哪个环境变量决定 API 基础路径？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-web/src/main/java/com/fjxhfx/jcfx/framework/web/core/filter/ApiRequestFilter.java",
+      "top5_files": [
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-web/src/main/java/com/fjxhfx/jcfx/framework/web/core/filter/ApiRequestFilter.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-web/src/main/java/com/fjxhfx/jcfx/framework/apilog/config/JcfxApiLogAutoConfiguration.java",
+        "jcfx-admin/src/config/axios/config.ts",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/framework/rpc/config/RpcConfiguration.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/rpc/client/JcInventoryNotificationFeignConfig.java"
+      ]
+    },
+    {
+      "id": "D03",
+      "query": "网关的 Spring 配置文件在哪？有哪几个环境的变体？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigServiceImpl.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigServiceImpl.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/framework/file/config/JcfxFileAutoConfiguration.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/controller/admin/file/FileConfigController.java",
+        ".trellis/config.yaml",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/framework/security/config/SecurityConfiguration.java"
+      ]
+    },
+    {
+      "id": "D04",
+      "query": "仓储物流域的错误码常量定义在哪个文件？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/ErrorCodeConstants.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/mysql/file/FileConfigMapper.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/mysql/file/FileMapper.java",
+        "CLAUDE.md",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java"
+      ]
+    },
+    {
+      "id": "D05",
+      "query": "前端 Vite 的构建配置在哪个文件？它用哪个工厂函数装配插件？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-admin/vite.config.ts",
+      "top5_files": [
+        "jcfx-admin/vite.config.ts",
+        ".trellis/config.yaml",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/convert/config/ConfigConvert.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigServiceImpl.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/framework/monitor/config/AdminServerConfiguration.java"
+      ]
+    },
+    {
+      "id": "E01",
+      "query": "仓库里有两个 WarehouseStateMachine，分别在哪个包？各自职责是什么？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/WarehouseBaseDO.java",
+        "jcfx-admin/src/store/modules/warehouse.ts",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-tenant/src/main/java/com/fjxhfx/jcfx/framework/tenant/core/db/TenantBaseDO.java"
+      ]
+    },
+    {
+      "id": "E02",
+      "query": "WarehouseEventPublisher 在 api 模块和 biz 模块各有一份，路径分别是什么？",
+      "top1_score": 1,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/impl/WarehouseEventPublisherImpl.java"
+      ]
+    },
+    {
+      "id": "E03",
+      "query": "有两个 SendListDO，分别属于哪个业务包？",
+      "top1_score": 1,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/dataobject/dispatch/SendListDO.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/dataobject/dispatch/SendListDO.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/dataobject/sendlist/SendListDO.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/tenant/TenantApi.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/api/tenant/TenantApiImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/mysql/dispatch/DispatchSendListMapper.java"
+      ]
+    },
+    {
+      "id": "E04",
+      "query": "module/jc 和 module/jcoriginal 是什么关系？各自放什么？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/adapter/instoreplan/InStorePlanApiImpl.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/adapter/instoreplan/InStorePlanApiImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/adapter/outstoreplan/OutStorePlanApiImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/adapter/reporder/RepOrderApiImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/adapter/arrangestore/JCArrangeStoreApiImpl.java"
+      ]
+    },
+    {
+      "id": "E05",
+      "query": "combination 模块下一共有几份 ErrorCodeConstants？分别属于哪些业务域？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/ErrorCodeConstants.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/jc/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-api/src/main/java/com/fjxhfx/jcfx/module/infra/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/base/enums/ErrorCodeConstants.java"
+      ]
+    },
+    {
+      "id": "F01",
+      "query": "网关的 Spring Boot 启动类是哪个？文件路径？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/GatewayServerApplication.java",
+      "top5_files": [
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/GatewayServerApplication.java",
+        "jcfx-project/jcfx-gateway/src/main/resources/application.yaml",
+        ".trellis/.template-hashes.json",
+        ".trellis/config.yaml",
+        ".trellis/tasks/06-29-ini-store-fields/task.json"
+      ]
+    },
+    {
+      "id": "F02",
+      "query": "前端应用的入口文件和路由权限守卫分别在哪？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/vite.config.ts",
+      "top5_files": [
+        "jcfx-admin/vite.config.ts",
+        "jcfx-admin/src/plugins/vueI18n/index.ts",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/config/JcfxDataPermissionAutoConfiguration.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-org-data-permission/src/main/java/com/fjxhfx/jcfx/framework/orgdatapermission/config/JcfxOrgDataPermissionConfiguration.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/core/annotation/DataPermission.java"
+      ]
+    },
+    {
+      "id": "F03",
+      "query": "管理依赖版本的 Maven BOM 模块在哪？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/components/DictTag/src/DictTag.vue",
+      "top5_files": [
+        "jcfx-admin/src/components/DictTag/src/DictTag.vue",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-excel/src/main/java/com/fjxhfx/jcfx/framework/dict/config/JcfxDictAutoConfiguration.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/admin/dict/DictDataController.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/admin/dict/DictTypeController.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/app/dict/AppDictDataController.java"
+      ]
+    },
+    {
+      "id": "F04",
+      "query": "整个 monorepo 的部署脚本有哪些？",
+      "top1_score": 2,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "deploy.sh",
+      "top5_files": [
+        "deploy.sh",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/dept/DeptApi.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/dal/dataobject/dept/DeptDO.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/core/rule/dept/DeptDataPermissionRule.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-data-permission/src/main/java/com/fjxhfx/jcfx/framework/datapermission/config/JcfxDeptDataPermissionAutoConfiguration.java"
+      ]
+    },
+    {
+      "id": "F05",
+      "query": "网关里做灰度路由的负载均衡过滤器是哪个类？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/grey/GrayReactiveLoadBalancerClientFilter.java",
+      "top5_files": [
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/grey/GrayReactiveLoadBalancerClientFilter.java",
+        "jcfx-admin/src/router/index.ts",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/cors/CorsResponseHeaderFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/logging/AccessLogFilter.java",
+        "jcfx-admin/src/layout/components/Breadcrumb/src/helper.ts"
+      ]
+    },
+    {
+      "id": "G01",
+      "query": "仓储物流域对外暴露的 API 常量（前缀、版本）定义在哪？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/adapter/instoreplan/InStorePlanApiImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/cworiginal/adapter/finainstore/FinaInStoreApiImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/jc/api/instoreplan/InStorePlanApi.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/jc/api/outstoreplan/OutStorePlanApi.java"
+      ]
+    },
+    {
+      "id": "G02",
+      "query": "表示「启用 / 禁用」的通用业务状态枚举是哪个类？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/WarehouseBaseDO.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/shopreturn/ShopReturnServiceImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-api/src/main/java/com/fjxhfx/jcfx/module/infra/enums/DictTypeConstants.java"
+      ]
+    },
+    {
+      "id": "G03",
+      "query": "仓储状态机流转所依据的状态枚举定义在哪个文件？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/store/CurUserStoreServiceImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseStatusChangedEvent.java"
+      ]
+    },
+    {
+      "id": "G04",
+      "query": "往来单位（公司）的类型枚举定义在哪？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/base/enums/ErrorCodeConstants.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/base/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/base/enums/CommCompanyTypeEnum.java",
+        "jcfx-admin/src/views/base/comcompany/commcompany/CommCompanyForm.vue",
+        "jcfx-admin/src/api/base/commcompany/comCompanyTag.ts",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/enums/codegen/CodegenFrontTypeEnum.java"
+      ]
+    },
+    {
+      "id": "G05",
+      "query": "字典类型常量在 base 域定义在哪个文件？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/admin/dict/vo/type/DictTypeRespVO.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/admin/dict/vo/type/DictTypeRespVO.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/service/dict/DictTypeService.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/admin/dict/vo/type/DictTypeSimpleRespVO.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/dal/dataobject/dict/DictTypeDO.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/admin/dict/DictTypeController.java"
+      ]
+    },
+    {
+      "id": "H01",
+      "query": "后端单元测试用的 Spring 配置文件在哪？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/resources/application-unit-test.yaml",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/resources/application-unit-test.yaml",
+        "jcfx-admin/src/api/infra/fileConfig/index.ts",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/test/resources/application-unit-test.yaml",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigServiceImplTest.java",
+        ".trellis/config.yaml"
+      ]
+    },
+    {
+      "id": "H02",
+      "query": "infra 模块里文件服务的单元测试在哪个文件？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-api/src/main/java/com/fjxhfx/jcfx/module/infra/api/file/FileApi.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-api/src/main/java/com/fjxhfx/jcfx/module/infra/api/file/FileApi.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileService.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigServiceImplTest.java",
+        "jcfx-admin/src/api/infra/file/index.ts",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/controller/admin/file/FileConfigController.java"
+      ]
+    },
+    {
+      "id": "H03",
+      "query": "网关模块的测试入口类是哪个？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/logging/AccessLogFilter.java",
+      "top5_files": [
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/logging/AccessLogFilter.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-web/src/main/java/com/fjxhfx/jcfx/framework/apilog/config/JcfxApiLogAutoConfiguration.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-web/src/main/java/com/fjxhfx/jcfx/framework/apilog/core/filter/ApiAccessLogFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/cors/CorsFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/security/TokenAuthenticationFilter.java"
+      ]
+    },
+    {
+      "id": "H04",
+      "query": "代码生成器（codegen）的引擎测试有哪些？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/codegen/CodegenService.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/codegen/CodegenService.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/convert/codegen/CodegenConvert.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/controller/admin/codegen/CodegenController.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/codegen/CodegenServiceImpl.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/codegen/inner/CodegenBuilder.java"
+      ]
+    },
+    {
+      "id": "H05",
+      "query": "系统模块里管理员认证服务的测试在哪？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/dal/dataobject/permission/MenuDO.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/dal/dataobject/permission/MenuDO.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/enums/permission/RoleCodeEnum.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/social/dto/SocialUserBindReqDTO.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/test/java/com/fjxhfx/jcfx/module/system/service/auth/AdminAuthServiceImplTest.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/social/dto/SocialUserRespDTO.java"
+      ]
+    },
+    {
+      "id": "I01",
+      "query": "RF 功能的数据库升级脚本在哪？它新建了什么表？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/sql/rf_upgrade.sql",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/sql/rf_upgrade.sql",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/api/event/WarehouseEvent.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseBaseEvent.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/TransferEvent.java"
+      ]
+    },
+    {
+      "id": "I02",
+      "query": "新版仓储物流的 MySQL 建表脚本在哪？还有没有别的数据库版本？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "CLAUDE.md",
+      "top5_files": [
+        "CLAUDE.md",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/dataobject/store/StoreDO.java",
+        ".agents/skills/systematic-debugging/find-polluter.sh",
+        "deploy.sh",
+        "jcfx-admin/src/utils/checkVersion.ts"
+      ]
+    },
+    {
+      "id": "I03",
+      "query": "连接 SQL Server 的说明文档在哪？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/.zread/wiki/versions/2026-06-29-093311/9-shu-ju-yuan-yu-duo-shu-ju-ku-gua-pei-druid-lian-jie-chi-dong-tai-shu-ju-yuan-yu-sql-server-jing-xiang-ku.md",
+      "top5_files": [
+        "jcfx-project/.zread/wiki/versions/2026-06-29-093311/9-shu-ju-yuan-yu-duo-shu-ju-ku-gua-pei-druid-lian-jie-chi-dong-tai-shu-ju-yuan-yu-sql-server-jing-xiang-ku.md",
+        ".zread/wiki/versions/2026-06-30-104936/18-yi-liu-xi-tong-gua-pei-ceng-original-tong-guo-gua-pei-qi-mo-shi-dui-jie-sql-server-jiu-xi-tong-de-zeng-liang-tong-bu-yu-hui-xie.md",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/statsstoresumday/SqlServerStatsReaderImpl.java"
+      ]
+    },
+    {
+      "id": "I04",
+      "query": "项目的开发原则文档在哪？统计类需求的实现原则又写在哪？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/doc/开发原则.md",
+      "top5_files": [
+        "jcfx-project/doc/开发原则.md",
+        ".zread/wiki/versions/2026-06-28-152238/27-kai-fa-gui-fan-shu-ju-ku-she-ji-yuan-ze-shi-ti-ming-ming-yue-ding-yu-geng-xin-ce-lue.md",
+        "jcfx-project/doc/统计实现原则.md",
+        ".zread/wiki/versions/2026-06-28-152238/3-dan-ti-cang-ku-jie-gou-yu-mo-kuai-bian-jie.md",
+        ".zread/wiki/versions/2026-06-28-152238/1-xiang-mu-gai-shu-qi-ye-ji-yin-shua-fa-xing-gong-ying-lian-guan-li-xi-tong.md"
+      ]
+    },
+    {
+      "id": "I05",
+      "query": "SQL Server 那套遗留库的建表脚本在哪？",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/statsstoresumday/SqlServerStatsReaderImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/WarehouseSqlServerStatisticsMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dto/EndCarrySQLServerDTO.java"
+      ]
+    },
+    {
+      "id": "J01",
+      "query": "事件幂等的默认加锁时长、处理中状态时长、最大重试次数各是多少？在哪个文件？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisEventAuditService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventAuditService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventProcessingStats.java"
+      ]
+    },
+    {
+      "id": "J02",
+      "query": "Redis 幂等记录默认保留多久？常量名是什么？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/IdempotencyService.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/IdempotencyService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisIdempotencyService.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-protection/src/main/java/com/fjxhfx/jcfx/framework/idempotent/core/manager/IdempotencyManager.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisEventAuditService.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-protection/src/main/java/com/fjxhfx/jcfx/framework/idempotent/core/manager/dto/IdempotencyRecord.java"
+      ]
+    },
+    {
+      "id": "J03",
+      "query": "前端全局通用状态枚举里，启用和禁用分别是什么值？定义在哪？",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-admin/src/utils/constants.ts",
+      "top5_files": [
+        "jcfx-admin/src/utils/constants.ts",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/admin/dict/DictTypeController.java",
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/enums/CommonStatusEnum.java",
+        "jcfx-admin/src/components/DiyEditor/components/mobile/CouponCard/component.tsx",
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/enums/UserTypeEnum.java"
+      ]
+    },
+    {
+      "id": "J04",
+      "query": "前端日期区间选择器的默认快捷选项定义在哪？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-admin/src/locales/zh-CN.ts",
+      "top5_files": [
+        "jcfx-admin/src/locales/zh-CN.ts",
+        "jcfx-admin/src/components/ShortcutDateRangePicker/index.vue",
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/util/date/LocalDateTimeUtils.java",
+        "jcfx-admin/src/utils/formatTime.ts",
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/util/date/DateUtils.java"
+      ]
+    },
+    {
+      "id": "J05",
+      "query": "网关里空登录用户的哨兵常量叫什么？在哪个类？",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/security/LoginUser.java",
+      "top5_files": [
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/security/LoginUser.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/security/TokenAuthenticationFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/util/SecurityFrameworkUtils.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/LoginUser.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/filter/TokenAuthenticationFilter.java"
+      ]
+    }
+  ]
+}

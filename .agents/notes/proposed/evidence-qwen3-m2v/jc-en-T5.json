@@ -1,0 +1,912 @@
+{
+  "summary": {
+    "label": "jc-en-T5",
+    "queries": 50,
+    "total": 132.0,
+    "pct": 44.0,
+    "top1_hit": 14,
+    "top5_any": 26,
+    "top5_full": 25,
+    "trapped": 1
+  },
+  "rows": [
+    {
+      "id": "A01",
+      "query": "Which file defines the warehouse business state machine? Which status enum does it depend on?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 1.5,
+      "bonus": 0.0,
+      "penalty": 0.5,
+      "total": 3.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/AbstractWarehouseService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java"
+      ]
+    },
+    {
+      "id": "A02",
+      "query": "Which file implements the Redis-based idempotency service? What is its default key TTL?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisIdempotencyService.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisIdempotencyService.java",
+        "jcfx-admin/src/api/infra/fileConfig/index.ts",
+        "jcfx-admin/src/api/infra/file/index.ts",
+        "jcfx-admin/src/components/UploadFile/index.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/IdempotencyService.java"
+      ]
+    },
+    {
+      "id": "A03",
+      "query": "What is the filter class that validates the access token in the gateway? What is its file path?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/security/TokenAuthenticationFilter.java",
+      "top5_files": [
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/security/TokenAuthenticationFilter.java",
+        "jcfx-admin/src/api/infra/apiAccessLog/index.ts",
+        "jcfx-admin/src/api/infra/fileConfig/index.ts",
+        "jcfx-admin/src/api/infra/file/index.ts",
+        "jcfx-admin/src/components/UploadFile/index.ts"
+      ]
+    },
+    {
+      "id": "A04",
+      "query": "Which frontend function turns a timestamp into a relative description like 'just now' or 'x minutes ago'? Which file?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/hooks/web/useTimeAgo.ts",
+      "top5_files": [
+        "jcfx-admin/src/hooks/web/useTimeAgo.ts",
+        "jcfx-admin/src/utils/domUtils.ts",
+        ".trellis/scripts/common/active_task.py",
+        "jcfx-admin/src/components/bpmnProcessDesigner/package/designer/plugins/extension-moddle/activiti/activitiExtension.js",
+        "jcfx-admin/src/components/Descriptions/src/Descriptions.vue"
+      ]
+    },
+    {
+      "id": "A05",
+      "query": "Where is the abstract base service class for the warehouse domain? Which event publisher does it use?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-admin/src/api/base/publisher/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/api/base/publisher/index.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/AbstractWarehouseService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/impl/WarehouseEventPublisherImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java"
+      ]
+    },
+    {
+      "id": "B01",
+      "query": "Which business services use WarehouseEventPublisher to publish warehouse events? List the implementations.",
+      "top1_score": 0,
+      "recall_score": 1,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/WarehouseEventPublisher.java",
+        "jcfx-admin/src/api/base/publisher/index.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/impl/WarehouseEventPublisherImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/impl/WarehouseEventNotificationService.java"
+      ]
+    },
+    {
+      "id": "B02",
+      "query": "Where is EventIdempotencyManager used? Give the event handler class that uses it.",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseStatusChangedEventHandler.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-protection/src/main/java/com/fjxhfx/jcfx/framework/idempotent/core/manager/IdempotencyManager.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisEventAuditService.java"
+      ]
+    },
+    {
+      "id": "B03",
+      "query": "Which backend controller corresponds to the frontend book-flow API module?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/controller/admin/BookFlowReportController.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/controller/admin/BookFlowReportController.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/combination/api/wl/report/bookflow/service/BookFlowReportService.java",
+        "jcfx-admin/src/views/wl/proxy/proxy-send/ProxySendSumReportForm.vue",
+        "CLAUDE.md",
+        "jcfx-admin/src/api/wl/bookFlow.ts"
+      ]
+    },
+    {
+      "id": "B04",
+      "query": "Where is BusinessStateManager defined and which service implementation uses it?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/movestore/EnhancedMoveStoreServiceImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/transfer/BusinessServiceHandler.java"
+      ]
+    },
+    {
+      "id": "B05",
+      "query": "Which pinia store manages the selected warehouse state on the frontend? Which api module does it import?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-admin/src/store/modules/warehouse.ts",
+      "top5_files": [
+        "jcfx-admin/src/store/modules/warehouse.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java",
+        "jcfx-admin/src/store/modules/dict.ts",
+        "jcfx-admin/src/store/modules/tagsView.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java"
+      ]
+    },
+    {
+      "id": "C01",
+      "query": "Which backend module is the only place business code may be modified? Which doc states this constraint?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/BusinessStateManager.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/enums/WarehouseAdjustmentReasonCodes.java",
+        "jcfx-admin/src/components/DocAlert/index.vue",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/sms/dto/code/SmsCodeUseReqDTO.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/sms/dto/code/SmsCodeValidateReqDTO.java"
+      ]
+    },
+    {
+      "id": "C02",
+      "query": "What DO and Mapper base classes should MySQL versus SQL Server tables extend? Where is this documented?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 3.0,
+      "top1_file": "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-mybatis/src/main/java/com/fjxhfx/jcfx/framework/mybatis/core/mapper/BaseMapperX.java",
+      "top5_files": [
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-mybatis/src/main/java/com/fjxhfx/jcfx/framework/mybatis/core/mapper/BaseMapperX.java",
+        "CLAUDE.md",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-mybatis/src/main/java/com/fjxhfx/jcfx/framework/mybatis/core/mapper/NxyBaseMapperX.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/WarehouseBaseMapperX.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-mybatis/src/main/java/com/fjxhfx/jcfx/framework/mybatis/core/mapper/NxyNoLogicDelBaseMapperX.java"
+      ]
+    },
+    {
+      "id": "C03",
+      "query": "How does the project switch between the MySQL and SQL Server datasources? Which annotations mark reads and writes?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-admin/src/layout/components/ThemeSwitch/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/layout/components/ThemeSwitch/index.ts",
+        "jcfx-admin/src/layout/components/ThemeSwitch/src/ThemeSwitch.vue",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/stackwypq/StackWypqOrderCatalogSqlServerMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/carrydt/SqlServerCarryDtStackMapper.java"
+      ]
+    },
+    {
+      "id": "C04",
+      "query": "What are the naming conventions for entities, requests and services across frontend and backend? Which doc defines them?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/layout/components/ThemeSwitch/src/ThemeSwitch.vue",
+      "top5_files": [
+        "jcfx-admin/src/layout/components/ThemeSwitch/src/ThemeSwitch.vue",
+        "jcfx-admin/src/components/DocAlert/index.vue",
+        "jcfx-admin/src/components/SimpleProcessDesigner/theme/workflow.css",
+        "jcfx-admin/src/components/bpmnProcessDesigner/package/theme/process-designer.scss",
+        "jcfx-admin/src/components/bpmnProcessDesigner/package/theme/element-variables.scss"
+      ]
+    },
+    {
+      "id": "C05",
+      "query": "Which backend modules must not be modified, and what is each responsible for?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 1.0,
+      "top1_file": "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/util/collection/CollectionUtils.java",
+      "top5_files": [
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/util/collection/CollectionUtils.java",
+        ".agents/skills/trellis-spec-bootstarp/references/repository-analysis.md",
+        ".agents/skills/trellis-spec-bootstrap/references/repository-analysis.md",
+        "jcfx-admin/src/components/bpmnProcessDesigner/package/designer/plugins/extension-moddle/camunda/extension.js",
+        "jcfx-admin/vite.config.ts"
+      ]
+    },
+    {
+      "id": "D01",
+      "query": "What result code does the frontend treat as a successful API response, and where is it configured?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/api/infra/apiAccessLog/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/api/infra/apiAccessLog/index.ts",
+        "jcfx-admin/src/api/infra/apiErrorLog/index.ts",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/sms/SmsCodeApi.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/api/social/SocialClientApiImpl.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/api/sms/SmsCodeApiImpl.java"
+      ]
+    },
+    {
+      "id": "D02",
+      "query": "Where is the frontend request timeout configured? Which env vars decide the API base path?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/api/infra/apiAccessLog/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/api/infra/apiAccessLog/index.ts",
+        "jcfx-admin/src/api/infra/apiErrorLog/index.ts",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-env/src/main/java/com/fjxhfx/jcfx/framework/env/core/fegin/EnvRequestInterceptor.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/config/WarehouseSystemConfig.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/grey/GrayReactiveLoadBalancerClientFilter.java"
+      ]
+    },
+    {
+      "id": "D03",
+      "query": "Where is the gateway's Spring configuration file, and which environment variants exist?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/file/FileConfigDO.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/file/FileConfigDO.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/file/FileDO.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/controller/admin/file/FileController.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-api/src/main/java/com/fjxhfx/jcfx/module/infra/api/file/FileApi.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/config/ConfigDO.java"
+      ]
+    },
+    {
+      "id": "D04",
+      "query": "Which file defines the error code constants for the warehouse logistics domain?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-admin/src/router/modules/wl.ts",
+      "top5_files": [
+        "jcfx-admin/src/router/modules/wl.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/api/exception/WarehouseException.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/ErrorCodeConstants.java",
+        "jcfx-admin/src/views/wl/proxy/proxy-send/components/ProxySendCreateForm.vue",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/exception/CarryException.java"
+      ]
+    },
+    {
+      "id": "D05",
+      "query": "Which file holds the frontend Vite build config? Which factory assembles its plugins?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-admin/vite.config.ts",
+      "top5_files": [
+        "jcfx-admin/vite.config.ts",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/file/FileConfigDO.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/framework/file/core/client/FileClientFactoryImpl.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigServiceImpl.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/framework/file/core/client/FileClientFactory.java"
+      ]
+    },
+    {
+      "id": "E01",
+      "query": "There are two WarehouseStateMachine classes — which packages are they in and how do they differ?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+        "jcfx-admin/src/components/bpmnProcessDesigner/package/designer/plugins/extension-moddle/camunda/extension.js",
+        ".trellis/scripts/common/cli_adapter.py",
+        "AGENTS.md"
+      ]
+    },
+    {
+      "id": "E02",
+      "query": "WarehouseEventPublisher exists in both the api and biz modules — what are the two paths?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/WarehouseEventPublisher.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/service/event/WarehouseEventPublisher.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseEventPublisher.java",
+        "jcfx-admin/src/api/base/publisher/index.ts",
+        "jcfx-admin/src/api/infra/apiAccessLog/index.ts",
+        "jcfx-admin/src/api/infra/apiErrorLog/index.ts"
+      ]
+    },
+    {
+      "id": "E03",
+      "query": "Two SendListDO classes exist — which business packages do they belong to?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/dataobject/sendlist/SendListDO.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/dataobject/sendlist/SendListDO.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/dataobject/dispatch/SendListDO.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/sendlist/SendListServiceImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/packagedelivery/WlPackageDeliveryServiceImpl.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/sendlist/SendListToReceiveServiceImpl.java"
+      ]
+    },
+    {
+      "id": "E04",
+      "query": "What is the relationship between module/jc and module/jcoriginal? What does each hold?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/router/modules/wl.ts",
+      "top5_files": [
+        "jcfx-admin/src/router/modules/wl.ts",
+        "jcfx-admin/src/store/modules/app.ts",
+        "jcfx-admin/src/store/modules/dict.ts",
+        "jcfx-admin/src/components/bpmnProcessDesigner/src/modules/custom-renderer/CustomRenderer.js",
+        "jcfx-admin/src/components/bpmnProcessDesigner/src/modules/rules/CustomRules.js"
+      ]
+    },
+    {
+      "id": "E05",
+      "query": "How many ErrorCodeConstants files does the combination module have, and which domains do they cover?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/ErrorCodeConstants.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/jc/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-api/src/main/java/com/fjxhfx/jcfx/module/infra/enums/ErrorCodeConstants.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/base/enums/ErrorCodeConstants.java"
+      ]
+    },
+    {
+      "id": "F01",
+      "query": "Which class is the gateway's Spring Boot entry point? What is its file path?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/api/infra/fileConfig/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/api/infra/fileConfig/index.ts",
+        "jcfx-admin/src/api/infra/file/index.ts",
+        "jcfx-admin/src/components/UploadFile/index.ts",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/aop/PreAuthenticatedAspect.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/handler/AuthenticationEntryPointImpl.java"
+      ]
+    },
+    {
+      "id": "F02",
+      "query": "Where are the frontend application entry point and the router permission guard?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/router/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/router/index.ts",
+        "jcfx-admin/src/api/system/permission/index.ts",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/api/permission/PermissionApi.java",
+        ".trellis/scripts/task.py",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/handler/AuthenticationEntryPointImpl.java"
+      ]
+    },
+    {
+      "id": "F03",
+      "query": "Where is the Maven BOM module that manages dependency versions?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/public/version.json",
+      "top5_files": [
+        "jcfx-admin/public/version.json",
+        "CLAUDE.md",
+        ".trellis/config.yaml",
+        ".trellis/tasks/archive/03-24-return-supplier-mvp/task.json",
+        ".trellis/tasks/archive/03-27-wl-rule-fixes/task.json"
+      ]
+    },
+    {
+      "id": "F04",
+      "query": "Which deployment scripts does the monorepo provide?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": ".trellis/scripts/common/config.py",
+      "top5_files": [
+        ".trellis/scripts/common/config.py",
+        ".trellis/scripts/add_session.py",
+        ".trellis/scripts/common/active_task.py",
+        ".trellis/scripts/common/git.py",
+        ".trellis/scripts/common/packages_context.py"
+      ]
+    },
+    {
+      "id": "F05",
+      "query": "Which class implements the gray-release load balancing filter in the gateway?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/grey/GrayReactiveLoadBalancerClientFilter.java",
+      "top5_files": [
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/grey/GrayReactiveLoadBalancerClientFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/grey/GrayLoadBalancer.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/cors/CorsFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/cors/CorsResponseHeaderFilter.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/logging/AccessLogFilter.java"
+      ]
+    },
+    {
+      "id": "G01",
+      "query": "Where are the API constants (prefix, version) for the warehouse logistics domain defined?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-admin/src/api/infra/apiAccessLog/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/api/infra/apiAccessLog/index.ts",
+        "jcfx-admin/src/api/infra/apiErrorLog/index.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/monitoring/WarehouseMetricsCollector.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/jc/enums/ApiConstants.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/ApiConstants.java"
+      ]
+    },
+    {
+      "id": "G02",
+      "query": "Which enum represents the common enabled/disabled business status?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/enums/CommonStatusEnum.java",
+      "top5_files": [
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/enums/CommonStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/WarehouseBaseDO.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/base/enums/BizCommonStatusEnum.java",
+        ".trellis/scripts/common/config.py"
+      ]
+    },
+    {
+      "id": "G03",
+      "query": "Which file defines the status enum that drives warehouse state machine transitions?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/statemachine/WarehouseStateMachine.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/base/AbstractWarehouseService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/compensationpack/WLCompensationPackStatusEnum.java"
+      ]
+    },
+    {
+      "id": "G04",
+      "query": "Where is the counterparty company type enum defined?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 6.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/base/enums/CommCompanyTypeEnum.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/base/enums/CommCompanyTypeEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/enums/MoveStoreTypeEnum.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/enums/codegen/CodegenTemplateTypeEnum.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/enums/notice/NoticeTypeEnum.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-api/src/main/java/com/fjxhfx/jcfx/module/system/enums/permission/MenuTypeEnum.java"
+      ]
+    },
+    {
+      "id": "G05",
+      "query": "Which file defines the dictionary type constants for the base domain?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-api/src/main/java/com/fjxhfx/jcfx/module/infra/api/file/FileApi.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-api/src/main/java/com/fjxhfx/jcfx/module/infra/api/file/FileApi.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/file/FileConfigDO.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileServiceImpl.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/framework/file/core/client/s3/S3FileClient.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/dal/dataobject/file/FileDO.java"
+      ]
+    },
+    {
+      "id": "H01",
+      "query": "Where is the Spring configuration used by backend unit tests?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-job/src/main/java/com/fjxhfx/jcfx/framework/quartz/config/JcfxSpringJobAutoConfiguration.java",
+      "top5_files": [
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-job/src/main/java/com/fjxhfx/jcfx/framework/quartz/config/JcfxSpringJobAutoConfiguration.java",
+        "jcfx-admin/src/components/FormCreate/src/config/index.ts",
+        ".trellis/config.yaml",
+        ".trellis/tasks/archive/00-bootstrap-guidelines/task.json",
+        ".trellis/tasks/archive/03-24-return-supplier-mvp/task.json"
+      ]
+    },
+    {
+      "id": "H02",
+      "query": "Which file contains the unit tests for the infra module's file service?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileServiceImpl.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileServiceImpl.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigService.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/java/com/fjxhfx/jcfx/module/infra/service/file/FileConfigServiceImplTest.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/java/com/fjxhfx/jcfx/module/infra/service/file/FileServiceImplTest.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/file/FileService.java"
+      ]
+    },
+    {
+      "id": "H03",
+      "query": "Which class is the test entry point for the gateway module?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/handler/AuthenticationEntryPointImpl.java",
+      "top5_files": [
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/handler/AuthenticationEntryPointImpl.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/GatewayServerApplication.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-security/src/main/java/com/fjxhfx/jcfx/framework/security/core/aop/PreAuthenticatedAspect.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-biz-tenant/src/main/java/org/springframework/messaging/handler/invocation/InvocableHandlerMethod.java",
+        "jcfx-project/jcfx-gateway/src/main/java/com/fjxhfx/jcfx/gateway/filter/grey/GrayReactiveLoadBalancerClientFilter.java"
+      ]
+    },
+    {
+      "id": "H04",
+      "query": "Which tests cover the code generation engine?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/codegen/inner/CodegenEngine.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/service/codegen/inner/CodegenEngine.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/java/com/fjxhfx/jcfx/module/infra/service/codegen/inner/CodegenEngineVue3Test.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/java/com/fjxhfx/jcfx/module/infra/service/codegen/inner/CodegenEngineVue2Test.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/java/com/fjxhfx/jcfx/module/infra/service/codegen/inner/CodegenEngineAbstractTest.java",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/test/java/com/fjxhfx/jcfx/module/infra/service/codegen/CodegenServiceImplTest.java"
+      ]
+    },
+    {
+      "id": "H05",
+      "query": "Where are the tests for the system module's admin authentication service?",
+      "top1_score": 0,
+      "recall_score": 2,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/service/auth/AdminAuthService.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/service/auth/AdminAuthService.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/test/java/com/fjxhfx/jcfx/module/system/service/auth/AdminAuthServiceImplTest.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/service/auth/AdminAuthServiceImpl.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/test/java/com/fjxhfx/jcfx/module/system/service/user/AdminUserServiceImplTest.java",
+        "jcfx-project/jcfx-module-system/jcfx-module-system-biz/src/main/java/com/fjxhfx/jcfx/module/system/controller/admin/auth/AuthController.java"
+      ]
+    },
+    {
+      "id": "I01",
+      "query": "Where is the SQL upgrade script for the RF feature, and which table does it create?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/components/Table/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/components/Table/index.ts",
+        "jcfx-admin/src/components/NxyTable/index.ts",
+        "jcfx-admin/src/plugins/formCreate/index.ts",
+        "jcfx-admin/src/components/FormCreate/index.ts",
+        "jcfx-admin/src/views/wl/inplan/times/created/components/CreatedTimesTable.vue"
+      ]
+    },
+    {
+      "id": "I02",
+      "query": "Where is the MySQL schema script for the new warehouse logistics tables? Is there another database variant?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/router/modules/wl.ts",
+      "top5_files": [
+        "jcfx-admin/src/router/modules/wl.ts",
+        "jcfx-project/jcfx-module-infra/jcfx-module-infra-biz/src/main/java/com/fjxhfx/jcfx/module/infra/controller/admin/codegen/vo/table/DatabaseTableRespVO.java",
+        "CLAUDE.md",
+        "jcfx-admin/src/components/Table/src/Table.vue",
+        ".agents/skills/systematic-debugging/find-polluter.sh"
+      ]
+    },
+    {
+      "id": "I03",
+      "query": "Where is the document describing how to connect to SQL Server?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "CLAUDE.md",
+      "top5_files": [
+        "CLAUDE.md",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/WarehouseSqlServerStatisticsMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/carrydt/SqlServerEndCarryMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/stackwypq/PRepOrderSqlServerMapper.java"
+      ]
+    },
+    {
+      "id": "I04",
+      "query": "Where is the development principles document, and where are the principles for implementing statistics features?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/utils/is.ts",
+      "top5_files": [
+        "jcfx-admin/src/utils/is.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/WarehouseSqlServerStatisticsMapper.java",
+        "jcfx-admin/src/views/wl/storebiz/storesumaccount/components/StatisticsContent.vue",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-redis/src/main/java/com/fjxhfx/jcfx/framework/redis/config/CacheStatisticsReport.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/transfer/InStoreDocumentHandler.java"
+      ]
+    },
+    {
+      "id": "I05",
+      "query": "Where is the schema script for the legacy SQL Server database?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/jcoriginal/service/SqlServerSyncService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/MoveStoreSqlServerMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/carrydt/SqlServerEndCarryMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/dal/sqlservermapper/WarehouseSqlServerStatisticsMapper.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/statsstoresumday/SqlServerStatsReaderImpl.java"
+      ]
+    },
+    {
+      "id": "J01",
+      "query": "What are the default lock TTL, processing TTL and max retry count for event idempotency? Which file?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 1,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 5.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-protection/src/main/java/com/fjxhfx/jcfx/framework/lock4j/core/DefaultLockFailureStrategy.java",
+        "jcfx-admin/src/components/CountTo/index.ts",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisEventAuditService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/event/WarehouseStatusChangedEventHandler.java"
+      ]
+    },
+    {
+      "id": "J02",
+      "query": "How long are Redis idempotency records kept by default? What is the constant called?",
+      "top1_score": 2,
+      "recall_score": 2,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 4.0,
+      "top1_file": "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisIdempotencyService.java",
+      "top5_files": [
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisIdempotencyService.java",
+        "jcfx-admin/src/api/infra/redis/index.ts",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-protection/src/main/java/com/fjxhfx/jcfx/framework/idempotent/core/manager/IdempotencyManager.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/RedisEventAuditService.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/framework/idempotency/EventIdempotencyManager.java"
+      ]
+    },
+    {
+      "id": "J03",
+      "query": "In the frontend common status enum, what values represent enabled and disabled, and where is it defined?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 2,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 2.0,
+      "top1_file": "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/enums/CommonStatusEnum.java",
+      "top5_files": [
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/enums/CommonStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/framework/enums/WarehouseStatusEnum.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/enums/inventorymanage/InventoryStatusEnum.java",
+        "jcfx-project/jcfx-framework/jcfx-common/src/main/java/com/fjxhfx/jcfx/framework/common/validation/InEnumValidator.java",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-api/src/main/java/com/fjxhfx/jcfx/module/wl/enums/postal/PackageStatusEnum.java"
+      ]
+    },
+    {
+      "id": "J04",
+      "query": "Where are the default shortcut ranges for the frontend date range picker defined?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/components/ShortcutDateRangePicker/index.vue",
+      "top5_files": [
+        "jcfx-admin/src/components/ShortcutDateRangePicker/index.vue",
+        "jcfx-admin/src/components/Form/src/helper.ts",
+        ".trellis/scripts/common/workflow_phase.py",
+        "jcfx-project/jcfx-module-combination/jcfx-module-combination-biz/src/main/java/com/fjxhfx/jcfx/module/wl/service/loadplan/excel/FooterRowWriteHandler.java",
+        "jcfx-admin/src/views/wl/hr/basicdata/dictperson/index.vue"
+      ]
+    },
+    {
+      "id": "J05",
+      "query": "What is the sentinel constant for an empty login user in the gateway, and which class holds it?",
+      "top1_score": 0,
+      "recall_score": 0,
+      "usability": 0,
+      "bonus": 0.0,
+      "penalty": 0.0,
+      "total": 0.0,
+      "top1_file": "jcfx-admin/src/api/system/loginLog/index.ts",
+      "top5_files": [
+        "jcfx-admin/src/api/system/loginLog/index.ts",
+        "jcfx-admin/src/api/login/index.ts",
+        "jcfx-project/jcfx-framework/jcfx-spring-boot-starter-websocket/src/main/java/com/fjxhfx/jcfx/framework/websocket/core/security/LoginUserHandshakeInterceptor.java",
+        "jcfx-admin/src/api/system/user/index.ts",
+        "jcfx-admin/src/api/bpm/userGroup/index.ts"
+      ]
+    }
+  ]
+}
