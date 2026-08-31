@@ -16,7 +16,7 @@ use crate::ranking::{
     version_variant_path_score,
 };
 use crate::tokens::{
-    contains_cjk, contains_cjk_or_hangul, extract_anchor_terms, extract_focused_query,
+    contains_cjk, extract_anchor_terms, extract_focused_query,
     is_architecture_query, semantic_query, split_identifier, tokenize_query,
 };
 pub use crate::types::{Chunk, MatchLine, SearchResult};
@@ -1132,10 +1132,7 @@ pub fn search_hybrid(
     // normalized IDF of the query tokens (absent tokens count 0), and the
     // fusion weight shifts toward the semantic channel as evidence drops.
     // Identifier-rich queries keep the query-class alpha untouched. Measured
-    // on the cosqa dev500 split. The same evidence value gates rerank
-    // strength (see rerank::apply): weak-evidence queries have no reliable
-    // lexical/path prior, so the late-interaction reranker may reorder
-    // strongly; identifier-rich queries keep the first-stage prior.
+    // on the cosqa dev500 split.
     let idf_span = (bm25_index.num_docs() as f64).ln().max(1.0);
     let evidence: f64 = if tokens.is_empty() {
         1.0
@@ -1538,20 +1535,14 @@ pub fn search_hybrid(
         })
         .collect();
     mark("heuristics");
-    // Diversification/rerank pool floor. Default 0 = historical behavior
-    // (pool == top_k when rerank is off): a wider floor measured as pure
-    // churn on reg121 (3 up / 5 down, no hit1 change) and flat on dev500.
-    // Kept as a knob; LateOn rerank still widens its own pool.
+    // Diversification pool floor. Default 0 = historical behavior
+    // (pool == top_k): a wider floor measured as pure churn on reg121
+    // (3 up / 5 down, no hit1 change) and flat on dev500. Kept as a knob.
     let pool_floor = std::env::var("SEMBLE_DIV_POOL")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
-    let rerank_pool = if crate::rerank::rerank_disabled() || contains_cjk_or_hangul(query) {
-        top_k.max(pool_floor)
-    } else {
-        top_k.max(pool_floor).max(crate::rerank::rerank_pool_size())
-    };
-    let ranked = rerank_topk(&combined, chunks, rerank_pool, alpha_weight < 1.0, query);
+    let ranked = rerank_topk(&combined, chunks, top_k.max(pool_floor), alpha_weight < 1.0, query);
     mark("rerank");
 
     let mut results: Vec<SearchResult> = ranked
@@ -1573,7 +1564,7 @@ pub fn search_hybrid(
     }
     mark("refine");
 
-    let results = filter_low_scores(results);
-    // LateOn late-interaction rerank (English queries only, best-effort).
-    crate::rerank::apply(query, results, top_k, evidence)
+    let mut results = filter_low_scores(results);
+    results.truncate(top_k.max(1));
+    results
 }

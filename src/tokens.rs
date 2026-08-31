@@ -148,8 +148,8 @@ pub fn contains_cjk(text: &str) -> bool {
 }
 
 /// Query-gate helper: CJK ideographs AND Hangul. Non-Latin queries lean on
-/// the lexical channel (the static code model's semantic space and the
-/// reranker are English-trained); indexing keeps using `is_cjk_char` so
+/// the lexical channel (the static code model's semantic space is
+/// English-trained); indexing keeps using `is_cjk_char` so
 /// Korean content tokenization is unchanged.
 pub fn contains_cjk_or_hangul(text: &str) -> bool {
     text.chars().any(|ch| {
