@@ -108,43 +108,94 @@ fn expand_path_query_words(words: impl IntoIterator<Item = String>) -> HashSet<S
     expanded
 }
 
+/// Index-time precomputed corpus statistics for query-time path scoring.
+///
+/// Building these once per index removes the per-query O(all chunks) work:
+/// unique-path extraction, path-word splitting, document frequencies, and
+/// version detection. Query-time scoring reads them read-only.
+pub struct PathStats {
+    /// Unique file paths, sorted, with pre-split stem/directory words.
+    pub files: Vec<PrecomputedFile>,
+    /// Per-word document frequency over all unique files.
+    pub doc_freq: HashMap<String, usize>,
+    pub file_count: f64,
+    /// Paths carrying a `v<n>` segment, with the parsed version.
+    pub versioned_files: Vec<(String, u32)>,
+    pub distinct_versions: usize,
+    pub newest_version: Option<u32>,
+}
+
+pub struct PrecomputedFile {
+    pub path: String,
+    pub stem_words: Vec<String>,
+    pub dir_words: HashSet<String>,
+}
+
+pub fn build_path_stats(chunks: &[Chunk]) -> PathStats {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut files: Vec<PrecomputedFile> = Vec::new();
+    for chunk in chunks {
+        if seen.insert(chunk.file_path.as_str()) {
+            let (stem_words, dir_words) = path_words(&chunk.file_path);
+            files.push(PrecomputedFile {
+                path: chunk.file_path.clone(),
+                stem_words,
+                dir_words,
+            });
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut doc_freq: HashMap<String, usize> = HashMap::new();
+    for file in &files {
+        let mut words: HashSet<&str> = file.stem_words.iter().map(String::as_str).collect();
+        words.extend(file.dir_words.iter().map(String::as_str));
+        for word in words {
+            *doc_freq.entry(word.to_string()).or_default() += 1;
+        }
+    }
+
+    let versioned_files: Vec<(String, u32)> = files
+        .iter()
+        .filter_map(|file| path_version(&file.path).map(|v| (file.path.clone(), v)))
+        .collect();
+    let versions: HashSet<u32> = versioned_files.iter().map(|(_, v)| *v).collect();
+
+    PathStats {
+        file_count: files.len() as f64,
+        files,
+        doc_freq,
+        distinct_versions: versions.len(),
+        newest_version: versions.iter().copied().max(),
+        versioned_files,
+    }
+}
+
 /// Score agreement between natural-language query words and repository paths.
 /// The result is normalised against all distinct files, not just candidates.
 pub fn file_path_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, f64> {
-    let query_words: Vec<String> =
+    let stats = build_path_stats(chunks);
+    file_path_scores_with_stats(query, &stats)
+}
+
+pub fn file_path_scores_with_stats(query: &str, stats: &PathStats) -> HashMap<String, f64> {
+    let mut query_words: Vec<String> =
         expand_path_query_words(tokenize(query).into_iter().filter(|word| {
             (word.len() >= MIN_QUERY_WORD_LEN || SHORT_PATH_WORDS.contains(&word.as_str()))
                 && !STOPWORDS.contains(&word.as_str())
         }))
         .into_iter()
         .collect();
+    // Sorted iteration: the original HashSet order varies per process and the
+    // per-file score is a fp sum over these words, so order decided ties.
+    query_words.sort();
     if query_words.is_empty() {
         return HashMap::new();
     }
 
-    let mut files: HashMap<String, (Vec<String>, HashSet<String>)> = HashMap::new();
-    for chunk in chunks {
-        files
-            .entry(chunk.file_path.clone())
-            .or_insert_with(|| path_words(&chunk.file_path));
-    }
-    if files.is_empty() {
-        return HashMap::new();
-    }
-
-    let mut document_frequency: HashMap<String, usize> = HashMap::new();
-    for (stem, dirs) in files.values() {
-        let mut words: HashSet<&str> = stem.iter().map(String::as_str).collect();
-        words.extend(dirs.iter().map(String::as_str));
-        for word in words {
-            *document_frequency.entry(word.to_string()).or_default() += 1;
-        }
-    }
-    let file_count = files.len() as f64;
-
     let mut scores = HashMap::new();
-    for (path, (stem_words, directory_words)) in files {
-        let stem_set: HashSet<&str> = stem_words.iter().map(String::as_str).collect();
+    for file in &stats.files {
+        let stem_set: HashSet<&str> = file.stem_words.iter().map(String::as_str).collect();
         let stem_len = stem_set.len().max(1) as f64;
         let mut stem_score = 0.0;
         let mut dir_score = 0.0;
@@ -154,13 +205,13 @@ pub fn file_path_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, f64> {
             for path_word in stem_set
                 .iter()
                 .copied()
-                .chain(directory_words.iter().map(String::as_str))
+                .chain(file.dir_words.iter().map(String::as_str))
             {
                 let Some(weight) = matches_variant(query_word, path_word) else {
                     continue;
                 };
-                let df = *document_frequency.get(path_word).unwrap_or(&1) as f64;
-                let idf = (1.0 + (file_count - df + 0.5) / (df + 0.5)).ln();
+                let df = *stats.doc_freq.get(path_word).unwrap_or(&1) as f64;
+                let idf = (1.0 + (stats.file_count - df + 0.5) / (df + 0.5)).ln();
                 if stem_set.contains(path_word) {
                     stem_score += idf * weight;
                     stem_matches += weight;
@@ -186,7 +237,7 @@ pub fn file_path_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, f64> {
         } else {
             PRECISION_FLOOR + (1.0 - PRECISION_FLOOR) * coverage
         };
-        scores.insert(path, stem_score * precision + dir_score * DIRECTORY_WEIGHT);
+        scores.insert(file.path.clone(), stem_score * precision + dir_score * DIRECTORY_WEIGHT);
     }
 
     let best = scores.values().copied().fold(0.0, f64::max);
@@ -809,37 +860,38 @@ fn path_version(file_path: &str) -> Option<u32> {
 /// Prefer an explicitly requested version, or the newest version when a
 /// repository contains multiple version directories and the query is generic.
 pub fn file_version_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, f64> {
+    let stats = build_path_stats(chunks);
+    file_version_scores_with_stats(query, &stats)
+}
+
+pub fn file_version_scores_with_stats(query: &str, stats: &PathStats) -> HashMap<String, f64> {
     let requested = tokenize(query).into_iter().find_map(|word| {
         word.strip_prefix('v')
             .filter(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
             .and_then(|digits| digits.parse::<u32>().ok())
     });
-    let files: HashSet<String> = chunks.iter().map(|chunk| chunk.file_path.clone()).collect();
-    let versions: HashSet<u32> = files
-        .iter()
-        .filter_map(|file_path| path_version(file_path))
-        .collect();
-    if requested.is_none() && versions.len() < 2 {
+    // Version candidates come from the index-time table instead of walking
+    // every chunk path (and cloning every path string) on each query.
+    if requested.is_none() && stats.distinct_versions < 2 {
         return HashMap::new();
     }
-    let newest = versions.iter().copied().max();
 
-    files
-        .into_iter()
-        .filter_map(|file_path| {
-            let version = path_version(&file_path)?;
+    stats
+        .versioned_files
+        .iter()
+        .filter_map(|(file_path, version)| {
             let score = if let Some(requested) = requested {
-                if version == requested {
+                if *version == requested {
                     1.0
                 } else {
                     -1.0
                 }
-            } else if Some(version) == newest {
+            } else if Some(*version) == stats.newest_version {
                 1.0
             } else {
                 -0.5
             };
-            Some((file_path, score))
+            Some((file_path.clone(), score))
         })
         .collect()
 }
@@ -899,6 +951,14 @@ static ISSUE_STACK_BASENAME_RE: Lazy<Regex> = Lazy::new(|| {
 /// (`query.py:512`) score lower. Returns zero map when the issue names no
 /// recognizable source path, so short queries keep current behaviour.
 pub fn issue_file_path_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, f64> {
+    let paths: Vec<&str> = chunks.iter().map(|chunk| chunk.file_path.as_str()).collect();
+    issue_file_path_scores_for_paths(query, &paths)
+}
+
+/// Candidate-scoped variant: the result map is only ever read for the
+/// aggregated candidate paths, so scoring just those paths skips the
+/// O(all chunks) lowercase scan on issue-style queries.
+pub fn issue_file_path_scores_for_paths(query: &str, paths: &[&str]) -> HashMap<String, f64> {
     let mentioned: HashSet<String> = ISSUE_FILE_PATH_RE
         .find_iter(query)
         .map(|m| m.as_str().to_lowercase())
@@ -911,24 +971,24 @@ pub fn issue_file_path_scores(query: &str, chunks: &[Chunk]) -> HashMap<String, 
         return HashMap::new();
     }
     let mut scores: HashMap<String, f64> = HashMap::new();
-    for chunk in chunks {
-        let file_path = chunk.file_path.to_lowercase();
+    for path in paths {
+        let lower = path.to_lowercase();
         let mut score = 0.0f64;
-        for path in &mentioned {
-            if file_path.ends_with(path.as_str()) {
+        for mentioned_path in &mentioned {
+            if lower.ends_with(mentioned_path.as_str()) {
                 score = score.max(1.0);
-            } else if file_path.contains(path.as_str()) {
+            } else if lower.contains(mentioned_path.as_str()) {
                 score = score.max(0.8);
             }
         }
         for frame in &stack_basenames {
             let basename = frame.split(':').next().unwrap_or(frame);
-            if file_path.split('/').next_back() == Some(basename) {
+            if lower.split('/').next_back() == Some(basename) {
                 score = score.max(0.7);
             }
         }
         if score > 0.0 {
-            scores.insert(chunk.file_path.clone(), score);
+            scores.insert((*path).to_string(), score);
         }
     }
     scores

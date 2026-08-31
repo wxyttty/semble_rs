@@ -10,6 +10,7 @@ use anyhow::{bail, Context, Result};
 use crate::bm25::Bm25Index;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
+use crate::ranking::paths::{build_path_stats, PathStats};
 use crate::search::search_hybrid;
 use crate::stats::save_search_stats;
 use crate::types::{CallType, Chunk, IndexStats, SearchResult};
@@ -42,6 +43,8 @@ pub struct SembleIndex {
     graph: DependencyGraph,
     /// Per-file stamps captured at index time, enabling incremental refresh.
     file_stamps: Vec<crate::index::cache::FileStamp>,
+    /// Index-time corpus statistics for query-time path scoring.
+    path_stats: PathStats,
 }
 
 impl SembleIndex {
@@ -179,20 +182,15 @@ impl SembleIndex {
             }
             // Payload (bincode), BM25 postings and the embedding sidecar are
             // independent files; read them concurrently. On a 222k-chunk repo
-            // this hides the two largest reads behind each other.
+            // this hides the two largest reads behind each other. The
+            // embedding sidecar is mmapped read-only instead of copied.
             let sidecars_started = Instant::now();
             let bm25_path = cache::bm25_sidecar_path(&cache_path);
             let emb_path = cache::embeddings_sidecar_path(&cache_path);
             let (count, dim) = (payload.embedding_count, payload.embedding_dim);
-            let (loaded_bm25, values) = std::thread::scope(|scope| {
-                let h_bm25 =
-                    scope.spawn(|| Bm25Index::load_binary(&bm25_path));
-                let h_emb =
-                    scope.spawn(|| cache::load_embeddings_raw(&emb_path, count, dim));
-                (
-                    h_bm25.join().unwrap_or(None),
-                    h_emb.join().unwrap_or(None),
-                )
+            let loaded_bm25 = std::thread::scope(|scope| {
+                let h_bm25 = scope.spawn(|| Bm25Index::load_binary(&bm25_path));
+                h_bm25.join().unwrap_or(None)
             });
             if timing {
                 eprintln!(
@@ -202,8 +200,10 @@ impl SembleIndex {
                 );
             }
             let semantic_index = if count > 0 {
-                // v10+ sidecars store unit-norm rows; loading skips normalize.
-                SemanticIndex::from_flat_normalized(values?, dim).ok()?
+                // Unit-norm sidecar: mmapped above 64MB (page cache serves
+                // repeat queries without materializing the matrix), read into
+                // memory below (mmap fault overhead loses on small files).
+                SemanticIndex::from_mmap_or_read(&emb_path, count, dim).ok()?
             } else {
                 SemanticIndex::from_flat(Vec::new(), 0).ok()?
             };
@@ -228,13 +228,9 @@ impl SembleIndex {
                         // Sidecar missing or unreadable (e.g. cache written by
                         // an older build): rebuild once and persist for later.
                         let started = Instant::now();
-                        let bm25_docs: Vec<Vec<String>> = chunks
-                            .iter()
-                            .map(|chunk| {
-                                crate::tokens::tokenize(&create::enrich_for_bm25_for_cache(chunk))
-                            })
-                            .collect();
-                        let index = Bm25Index::new(&bm25_docs);
+                        let index = Bm25Index::build_streaming(chunks.len(), |i| {
+                            crate::tokens::tokenize(&create::enrich_for_bm25_for_cache(&chunks[i]))
+                        });
                         let _ = index.save_binary(&cache::bm25_sidecar_path(&cache_path));
                         if timing {
                             eprintln!(
@@ -314,6 +310,8 @@ impl SembleIndex {
             );
         }
 
+        let path_stats = build_path_stats(&chunks);
+
         Ok(Self {
             encoder,
             bm25_index,
@@ -326,6 +324,7 @@ impl SembleIndex {
             language_mapping,
             graph,
             cjk_expansion,
+            path_stats,
         })
     }
 
@@ -388,6 +387,7 @@ impl SembleIndex {
         let file_sizes = compute_file_sizes(&resolved, &chunks);
         let (file_mapping, language_mapping) = build_mappings(&chunks);
         let _ = std::fs::remove_dir_all(&tmp_dir);
+        let path_stats = build_path_stats(&chunks);
 
         Ok(Self {
             encoder,
@@ -401,6 +401,7 @@ impl SembleIndex {
             language_mapping,
             graph,
             cjk_expansion,
+            path_stats,
         })
     }
 
@@ -448,6 +449,9 @@ impl SembleIndex {
             return Vec::new();
         }
         let query = self.expand_cjk_query(query);
+        // Query-side spelling correction against the live BM25 vocabulary
+        // (natural-language queries only; see correct_spelling).
+        let query = crate::search::correct_spelling(&query, &self.bm25_index);
 
         let selector = self.get_selector(filter_languages, filter_paths);
         let selector_ref = selector.as_deref();
@@ -462,6 +466,8 @@ impl SembleIndex {
             alpha,
             selector_ref,
             Some(&self.graph),
+            &self.file_mapping,
+            &self.path_stats,
         );
 
         save_search_stats(&results, CallType::Search, &self.file_sizes);
@@ -528,7 +534,6 @@ impl SembleIndex {
         // hit the refreshed cache directly.
         let crate::index::create::RefreshSidecars {
             flat_embeddings: flat_for_persist,
-            bm25_docs,
             ..
         } = outcome;
         self.file_stamps = scratch.files;
@@ -536,8 +541,10 @@ impl SembleIndex {
         self.cjk_expansion = scratch.cjk_expansion;
         self.graph = scratch.graph;
         self.graph.rebuild_reverse_index();
-        let bm25_index = crate::bm25::Bm25Index::new(&bm25_docs);
-        self.bm25_index = bm25_index;
+        self.path_stats = build_path_stats(&self.chunks);
+        self.bm25_index = crate::bm25::Bm25Index::build_streaming(self.chunks.len(), |i| {
+            crate::tokens::tokenize(&create::enrich_for_bm25_for_cache(&self.chunks[i]))
+        });
         let semantic = SemanticIndex::from_flat(flat_for_persist.clone(), dim)
             .map_err(|e| anyhow::anyhow!("refresh produced bad embeddings: {e}"))?;
         self.semantic_index = semantic;
@@ -569,9 +576,10 @@ impl SembleIndex {
             &cache::embeddings_sidecar_path(&real_path),
             &flat_for_persist,
         );
-        let rebuilt = crate::index::create::build_bm25_documents(&self.chunks).0;
-        let persist_index = crate::bm25::Bm25Index::new(&rebuilt);
-        let _ = persist_index.save_binary(&cache::bm25_sidecar_path(&real_path));
+        // Persist the in-memory BM25 index built during adoption above -
+        // rebuilding the token vectors a second time here doubled peak RSS
+        // on 200k+-chunk repos.
+        let _ = self.bm25_index.save_binary(&cache::bm25_sidecar_path(&real_path));
 
         Ok(changed)
     }

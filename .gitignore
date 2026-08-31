@@ -1,3 +1,4 @@
 target/
 .semble/
 benchmarks
+scripts/parity/*.json

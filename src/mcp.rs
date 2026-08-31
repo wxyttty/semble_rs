@@ -19,6 +19,8 @@ use crate::utils::{is_git_url, resolve_chunk};
 
 struct ServerState {
     indexes: HashMap<String, CacheEntry>,
+    /// Recency order for LRU eviction (see evict_lru).
+    lru: std::collections::VecDeque<String>,
     model: Option<String>,
     content_scope: crate::file_walker::ContentScope,
     /// Encoder staged by the startup prewarm thread; taken by the first index
@@ -109,10 +111,37 @@ impl ServerState {
         }
         Self {
             indexes: HashMap::new(),
+            lru: std::collections::VecDeque::new(),
             model,
             content_scope,
             prewarmed,
             prewarm_done,
+        }
+    }
+
+    /// Evict least-recently-used indexes when the resident set exceeds the
+    /// cap. Every index served stays in this process forever otherwise, and a
+    /// daemon that has touched a few large repos holds 10GB+ of resident
+    /// indexes (measured 2026-08-30: one 241k-chunk index alone is ~1.5GB
+    /// warm). Evicted indexes reload from the disk cache on next use, so the
+    /// cost is a warm load, not a rebuild.
+    fn evict_lru(&mut self, keep: &str) {
+        let cap = std::env::var("SEMBLE_MCP_MAX_INDEXES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(4)
+            .max(1);
+        while self.indexes.len() >= cap {
+            let Some(oldest) = self
+                .lru
+                .iter()
+                .find(|k| *k != keep)
+                .cloned()
+            else {
+                break;
+            };
+            self.lru.retain(|k| k != &oldest);
+            self.indexes.remove(&oldest);
         }
     }
 
@@ -138,6 +167,7 @@ impl ServerState {
                     anyhow::bail!("{message}");
                 }
             }
+            self.evict_lru(&cache_key);
             let encoder = Some(self.take_prewarmed().context("failed to load embedding model")?);
             let index = if is_git_url(repo) {
                 SembleIndex::from_git(repo, None, encoder, None, None, content_scope)?
@@ -152,6 +182,9 @@ impl ServerState {
             self.indexes
                 .insert(cache_key.clone(), CacheEntry { index, stamp });
         }
+        // Refresh recency for the entry actually being used.
+        self.lru.retain(|k| k != &cache_key);
+        self.lru.push_back(cache_key.clone());
         self.indexes
             .get(&cache_key)
             .map(|entry| &entry.index)
@@ -185,7 +218,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "search",
-            "description": "Search a local repository or HTTPS git repository. Write the query in English when repository identifiers/comments are English, preserving exact symbols. Results are one representative chunk per file. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
+            "description": "Search a local repository or HTTPS git repository. ALWAYS write the query in English (even for Chinese codebases/tasks) - the embedding model and reranker are English-tuned; Chinese queries measurably rank worse. Preserve exact symbols. Results are one representative chunk per file. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
             "inputSchema": {"type":"object", "required":["query","repo"], "properties": {
                 "query":{"type":"string"}, "repo":{"type":"string"}, "top_k":{"type":"integer","minimum":1},
                 "content":{"type":"string","enum":["code","docs","all"],"description":"index scope override; default indexes code plus demoted docs/config"},
@@ -396,7 +429,7 @@ pub fn serve_stdio(model: Option<String>, content_scope: crate::file_walker::Con
                     "protocolVersion":"2024-11-05",
                     "capabilities":{"tools":{}},
                     "serverInfo":{"name":"semble_rs","version":env!("CARGO_PKG_VERSION")},
-                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. Workflow: call `search` with a focused English query (preserve exact symbols); each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. Prefer `navigate` for exact symbol facts; use search for natural-language or keyword exploration. For complex questions, issue 2-3 searches with different phrasings (feature terms, error terms, config terms) instead of one overloaded query - each response is fast, and the chains are logged so the best phrasing patterns improve future ranking."
+                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. IMPORTANT - always write the query in English, even when your task or the codebase comments are in Chinese or another language: the semantic embedding model and reranker are tuned for English queries, and Chinese queries measurably rank worse (jc-zh 52% vs translating to English). Preserve exact symbols (identifiers, function names) verbatim. Workflow: call `search` with a focused English query; each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. Prefer `navigate` for exact symbol facts; use search for natural-language or keyword exploration. For complex questions, issue 2-3 searches with different phrasings (feature terms, error terms, config terms) instead of one overloaded query - each response is fast, and the chains are logged so the best phrasing patterns improve future ranking."
                 }),
             ),
             Some("tools/list") => response(id, json!({"tools":tool_definitions()})),

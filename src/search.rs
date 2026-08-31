@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use ndarray::Array1;
+use rayon::prelude::*;
 
 use crate::bm25::Bm25Index;
 use crate::encoder::{SemanticIndex, StaticEncoder};
@@ -8,14 +9,15 @@ use crate::graph::DependencyGraph;
 use crate::ranking::boosting::{embedded_symbol_names, is_symbol_query};
 use crate::ranking::{
     action_filename_path_scores, aggregate_file_scores, api_intent_path_score, apply_query_boost,
-    default_transform_path_score, file_path_scores, file_version_scores, filename_path_scores,
-    focused_intent_path_score, identifier_path_score, issue_file_path_scores, agent_contract_path_score,
-    demo_tree_penalty, language_path_score, module_overview_path_score, rerank_topk, resolve_alpha,
+    default_transform_path_score, file_path_scores_with_stats, file_version_scores_with_stats,
+    filename_path_scores, focused_intent_path_score, identifier_path_score,
+    issue_file_path_scores_for_paths, agent_contract_path_score, demo_tree_penalty,
+    language_path_score, module_overview_path_score, rerank_topk, resolve_alpha, PathStats,
     version_variant_path_score,
 };
 use crate::tokens::{
-    contains_cjk, extract_anchor_terms, extract_focused_query, is_architecture_query,
-    semantic_query, split_identifier, tokenize_query,
+    contains_cjk, contains_cjk_or_hangul, extract_anchor_terms, extract_focused_query,
+    is_architecture_query, semantic_query, split_identifier, tokenize_query,
 };
 pub use crate::types::{Chunk, MatchLine, SearchResult};
 
@@ -129,8 +131,13 @@ fn normalize_scores(scores: &HashMap<usize, f64>) -> HashMap<usize, f64> {
         return HashMap::new();
     }
     let n = scores.len() as f64;
-    let mean = scores.values().sum::<f64>() / n;
-    let var = scores.values().map(|v| (v - mean).powi(2)).sum::<f64>() / n;
+    // Sum in a deterministic order (by chunk index): HashMap iteration order
+    // differs per process, and fp reassociation noise would otherwise decide
+    // the order of exactly-tied candidates (identical-content chunks).
+    let mut ordered: Vec<(&usize, &f64)> = scores.iter().collect();
+    ordered.sort_by_key(|(idx, _)| **idx);
+    let mean = ordered.iter().map(|(_, &v)| v).sum::<f64>() / n;
+    let var = ordered.iter().map(|(_, &v)| (v - mean).powi(2)).sum::<f64>() / n;
     let std = var.sqrt().max(1e-9);
     scores
         .iter()
@@ -165,8 +172,173 @@ fn selector_to_mask(selector: Option<&[usize]>, size: usize) -> Option<Vec<bool>
     Some(mask)
 }
 
-fn expand_query_tokens(tokens: &[String]) -> Vec<String> {
-    let mut expanded = tokens.to_vec();
+/// Restricted Damerau-Levenshtein (OSA) with early abandon: adjacent
+/// transpositions count as one edit, which is the dominant typo class
+/// ("tow"/"two", "retrun"/"return") that plain Levenshtein scores as 2.
+/// Returns Some(d) only when the distance is within `maxd`.
+fn edit_distance_bounded(a: &[u8], b: &[u8], maxd: usize) -> Option<usize> {
+    let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let n = b.len();
+    if a.len() + maxd < n {
+        return None;
+    }
+    // Recycled rolling buffer; only read from iteration i=1 onward (guarded
+    // by `i > 0`), by which point the swaps below have filled it with row 0.
+    let mut prev2: Vec<usize> = vec![0usize; n + 1];
+    let mut prev: Vec<usize> = (0..=n).collect(); // row i-1
+    let mut cur = vec![0usize; n + 1];
+    for (i, &ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        let mut row_min = cur[0];
+        for (j, &cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            let mut v = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
+            if i > 0 && j > 0 && ca == b[j - 1] && a[i - 1] == cb {
+                v = v.min(prev2[j - 1] + 1);
+            }
+            cur[j + 1] = v;
+            row_min = row_min.min(v);
+        }
+        if row_min > maxd {
+            return None;
+        }
+        std::mem::swap(&mut prev2, &mut prev);
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    let d = prev[n];
+    (d <= maxd).then_some(d)
+}
+
+/// Vocab-level spelling correction for natural-language queries. StackOverflow
+/// style queries carry typos ("captolize", "datafrmae") that are absent from
+/// the BM25 vocabulary and decompose into noise subwords for the encoder.
+/// An out-of-vocab token contributes nothing to BM25, so replacing it can
+/// only add lexical evidence; the embedding also sees the corrected text.
+///
+/// OPT-IN (SEMBLE_SPELL=on): on reg121 the corrections fired on legitimate
+/// low-frequency words ("uploaded", "certificate") and churned 6 tasks down
+/// / 3 up, dropping hit1 0.9008→0.8926 - the gate loss outweighs the small
+/// dev500 gain (+0.2pt). Gated off for symbol queries (an OOV identifier
+/// must stay untouched) and CJK/Hangul queries (distance-based correction
+/// is meaningless there).
+pub(crate) fn correct_spelling(query: &str, bm25_index: &crate::bm25::Bm25Index) -> String {
+    if std::env::var("SEMBLE_SPELL").ok().as_deref() != Some("on") {
+        return query.to_string();
+    }
+    if is_symbol_query(query) || crate::tokens::contains_cjk_or_hangul(query) {
+        return query.to_string();
+    }
+    let mut corrected: Vec<(String, Option<String>)> = Vec::new();
+    let mut changed = false;
+    for word in query.split_whitespace() {
+        let lw = word.to_lowercase();
+        let fix = if lw.len() >= 5
+            && lw.bytes().all(|b| b.is_ascii_alphabetic())
+            && bm25_index.idf_of(&lw).is_none()
+        {
+            let maxd = if lw.len() >= 8 { 2 } else { 1 };
+            let a = lw.as_bytes();
+            let mut best: Option<(usize, usize, &str)> = None;
+            for term in bm25_index.vocab() {
+                if term.len() < 3
+                    || term.len().abs_diff(lw.len()) > maxd
+                    || term == lw
+                {
+                    continue;
+                }
+                if let Some(d) = edit_distance_bounded(a, term.as_bytes(), maxd) {
+                    let df = bm25_index.df_of(term).unwrap_or(0);
+                    if df < 2 {
+                        continue;
+                    }
+                    // Lexicographic vocab order makes the first of equal
+                    // (distance, df) candidates the deterministic winner.
+                    if best.is_none_or(|(bd, bdf, _)| d < bd || (d == bd && df > bdf)) {
+                        best = Some((d, df, term));
+                    }
+                }
+            }
+            best.map(|(_, _, term)| term.to_string())
+        } else {
+            None
+        };
+        if fix.is_some() {
+            changed = true;
+        }
+        corrected.push((word.to_string(), fix));
+    }
+    if !changed {
+        return query.to_string();
+    }
+    corrected
+        .into_iter()
+        .map(|(word, fix)| fix.unwrap_or(word))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod spell_tests {
+    use super::*;
+
+    fn fixture() -> crate::bm25::Bm25Index {
+        // Correction is opt-in (SEMBLE_SPELL=on); spell tests all write the
+        // same value so the env race between parallel tests is benign.
+        std::env::set_var("SEMBLE_SPELL", "on");
+        let docs: Vec<Vec<String>> = vec![
+            vec!["capitalize".into(), "string".into(), "python".into()],
+            vec!["capitalize".into(), "letter".into()],
+            vec!["dataframe".into(), "columns".into(), "duplicate".into()],
+            vec!["dataframe".into(), "check".into()],
+        ];
+        crate::bm25::Bm25Index::new(&docs)
+    }
+
+    #[test]
+    fn edit_distance_bounded_matches_osa() {
+        assert_eq!(edit_distance_bounded(b"format", b"formate", 1), Some(1));
+        // Adjacent transposition counts as one edit (OSA, not Levenshtein).
+        assert_eq!(edit_distance_bounded(b"tow", b"two", 1), Some(1));
+        assert_eq!(edit_distance_bounded(b"retrun", b"return", 1), Some(1));
+        assert_eq!(edit_distance_bounded(b"abc", b"xyz", 1), None);
+        assert_eq!(edit_distance_bounded(b"kitten", b"sitting", 2), None);
+        assert_eq!(edit_distance_bounded(b"kitten", b"sitten", 1), Some(1));
+    }
+
+    #[test]
+    fn corrects_oov_token_to_vocab_neighbor() {
+        let idx = fixture();
+        // OOV with a clear distance-1 vocab neighbor gets corrected.
+        assert_eq!(correct_spelling("capitlize string", &idx), "capitalize string");
+        assert_eq!(correct_spelling("datafrmae columns", &idx), "dataframe columns");
+        // In-vocab tokens stay untouched.
+        assert_eq!(correct_spelling("capitalize columns", &idx), "capitalize columns");
+        // Short tokens (len < 5) are never rewritten.
+        assert_eq!(correct_spelling("dups check", &idx), "dups check");
+    }
+
+    #[test]
+    fn symbol_queries_bypass_correction() {
+        let idx = fixture();
+        assert_eq!(correct_spelling("my_symbol", &idx), "my_symbol");
+        assert_eq!(
+            correct_spelling("\u{68c0}\u{67e5} dataframe", &idx),
+            "\u{68c0}\u{67e5} dataframe"
+        );
+    }
+
+    #[test]
+    fn deterministic_when_two_candidates_tie() {
+        // Equally distant candidates resolve by document frequency, then by
+        // lexicographic vocab order - repeated calls agree.
+        let idx = fixture();
+        let a = correct_spelling("datafram check", &idx);
+        let b = correct_spelling("datafram check", &idx);
+        assert_eq!(a, b);
+    }
+}
+
+fn expand_query_tokens(tokens: &[String]) -> Vec<String> {    let mut expanded = tokens.to_vec();
     for token in tokens {
         let candidate = if let Some(stem) = token.strip_suffix("ing") {
             Some(format!("{stem}e"))
@@ -213,6 +385,49 @@ fn find_match_lines(chunk: &Chunk, query: &str) -> Vec<MatchLine> {
     matches
 }
 
+/// ASCII case-insensitive substring search over raw bytes, no allocation.
+/// Valid where `to_lowercase().contains()` semantics are required only for
+/// ASCII needles on ASCII content; callers must route non-ASCII content
+/// through a real lowercase (Unicode chars like İ/ſ/K lowercase to ASCII and
+/// would be missed here).
+fn ascii_ci_contains(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.len() < needle.len() {
+        return false;
+    }
+    let first = needle[0];
+    let (lo, hi) = (first.to_ascii_lowercase(), first.to_ascii_uppercase());
+    let mut start = 0;
+    while start + needle.len() <= haystack.len() {
+        let window = &haystack[start..];
+        let pos = if lo == hi {
+            memchr::memchr(lo, window)
+        } else {
+            memchr::memchr2(lo, hi, window)
+        };
+        let Some(pos) = pos else { return false };
+        if pos + needle.len() > window.len() {
+            return false;
+        }
+        // Cheap second-byte rejection before the full compare: most first-byte
+        // hits are false positives on common letters.
+        if needle.len() > 2 {
+            let second = window[pos + 1];
+            if second.to_ascii_lowercase() != needle[1].to_ascii_lowercase() {
+                start += pos + 1;
+                continue;
+            }
+        }
+        if window[pos..pos + needle.len()].eq_ignore_ascii_case(needle) {
+            return true;
+        }
+        start += pos + 1;
+    }
+    false
+}
+
 fn boost_sibling_chunks(scores: &mut HashMap<usize, f64>, chunks: &[Chunk], query: &str) {
     let keywords: Vec<String> = query
         .to_lowercase()
@@ -224,34 +439,84 @@ fn boost_sibling_chunks(scores: &mut HashMap<usize, f64>, chunks: &[Chunk], quer
         return;
     }
 
+    // Single pass over the corpus without allocating a lowercase copy of
+    // every chunk: ASCII keywords match ASCII-ci against raw bytes; chunks
+    // containing any non-ASCII byte fall back to a per-chunk to_lowercase
+    // (rare in code) so Unicode case folding keeps its exact semantics.
+    // Non-ASCII keywords can never match ASCII content under to_lowercase
+    // semantics, so those comparisons are skipped outright.
+    // The scan is embarrassingly parallel; per-chunk match counts are
+    // independent, batches are merged in chunk-index order, and the merged
+    // values are identical to a sequential scan.
+    let use_rayon = chunks.len() >= 4096;
+    let matched: Vec<(usize, usize)> = if use_rayon {
+        let batch = (chunks.len() / rayon::current_num_threads().max(1)).clamp(256, 4096);
+        let batches: Vec<Vec<(usize, usize)>> = chunks
+            .par_chunks(batch)
+            .enumerate()
+            .map(|(batch_idx, slice)| {
+                slice
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, chunk)| {
+                        let idx = batch_idx * batch + j;
+                        let mc = sibling_match_count(chunk, &keywords);
+                        (mc > 0).then_some((idx, mc))
+                    })
+                    .collect()
+            })
+            .collect();
+        batches.into_iter().flatten().collect()
+    } else {
+        chunks
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, chunk)| {
+                let mc = sibling_match_count(chunk, &keywords);
+                (mc > 0).then_some((idx, mc))
+            })
+            .collect()
+    };
+
     let mut file_has_match: HashMap<&str, f64> = HashMap::new();
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let content_lower = chunk.content.to_lowercase();
-        if keywords.iter().any(|kw| content_lower.contains(kw)) {
-            let score = scores.get(&idx).copied().unwrap_or(0.001);
-            let fp = chunk.file_path.as_str();
-            let entry = file_has_match.entry(fp).or_insert(0.0);
-            if score > *entry {
-                *entry = score;
-            }
+    for (idx, mc) in &matched {
+        let chunk = &chunks[*idx];
+        let fp = chunk.file_path.as_str();
+        let score = scores.get(idx).copied().unwrap_or(0.001);
+        let entry = file_has_match.entry(fp).or_insert(0.0);
+        if score > *entry {
+            *entry = score;
         }
     }
-
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let content_lower = chunk.content.to_lowercase();
-        let match_count = keywords
-            .iter()
-            .filter(|kw| content_lower.contains(kw.as_str()))
-            .count();
-        if match_count == 0 {
-            continue;
-        }
+    for (idx, mc) in matched {
         if let Some(existing) = scores.get_mut(&idx) {
-            let boost = *existing * 0.3 * match_count as f64;
+            let boost = *existing * 0.3 * mc as f64;
             *existing += boost;
-        } else if let Some(&file_score) = file_has_match.get(chunk.file_path.as_str()) {
-            scores.insert(idx, file_score * (0.8 + 0.2 * match_count as f64));
+        } else if let Some(&file_score) = file_has_match.get(chunks[idx].file_path.as_str()) {
+            scores.insert(idx, file_score * (0.8 + 0.2 * mc as f64));
         }
+    }
+}
+
+/// Keyword containment count for one chunk (see `boost_sibling_chunks` for
+/// the exactness contract of the ASCII and Unicode paths).
+fn sibling_match_count(chunk: &Chunk, keywords: &[String]) -> usize {
+    let ascii_content = chunk.content.is_ascii();
+    // Per-chunk lowercase computed at most once (non-ASCII chunks only).
+    let lowered;
+    if ascii_content {
+        keywords
+            .iter()
+            .filter(|kw| {
+                kw.is_ascii() && ascii_ci_contains(chunk.content.as_bytes(), kw.as_bytes())
+            })
+            .count()
+    } else {
+        lowered = chunk.content.to_lowercase();
+        keywords
+            .iter()
+            .filter(|kw| lowered.contains(kw.as_str()))
+            .count()
     }
 }
 
@@ -267,7 +532,12 @@ fn filter_low_scores(results: Vec<SearchResult>) -> Vec<SearchResult> {
     results.into_iter().filter(|r| r.score >= min).collect()
 }
 
-fn boost_from_graph(scores: &mut HashMap<usize, f64>, chunks: &[Chunk], graph: &DependencyGraph) {
+fn boost_from_graph(
+    scores: &mut HashMap<usize, f64>,
+    chunks: &[Chunk],
+    file_chunk_map: &HashMap<String, Vec<usize>>,
+    graph: &DependencyGraph,
+) {
     if scores.is_empty() {
         return;
     }
@@ -283,22 +553,28 @@ fn boost_from_graph(scores: &mut HashMap<usize, f64>, chunks: &[Chunk], graph: &
             top_files.push((fp, score));
         }
     }
+    // Deterministic processing order: two top files competing to inject the
+    // same dependent chunk used to be decided by HashMap iteration order.
+    top_files.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    top_files.dedup_by(|a, b| a.0 == b.0);
 
     let boost = max_score * 0.3;
     for (top_fp, _) in &top_files {
         let dependents = graph.dependents(top_fp);
         if let Some(node) = graph.deps(top_fp) {
             for dep in &node.depends_on {
-                for (idx, chunk) in chunks.iter().enumerate() {
-                    if chunk.file_path == *dep && !scores.contains_key(&idx) {
+                // file_chunk_map (file -> chunk indices) replaces the former
+                // O(all chunks) linear scan per dependency.
+                for &idx in file_chunk_map.get(dep).map(Vec::as_slice).unwrap_or(&[]) {
+                    if !scores.contains_key(&idx) {
                         scores.insert(idx, boost * 0.5);
                     }
                 }
             }
         }
         for dep_fp in dependents {
-            for (idx, chunk) in chunks.iter().enumerate() {
-                if chunk.file_path == dep_fp && !scores.contains_key(&idx) {
+            for &idx in file_chunk_map.get(dep_fp).map(Vec::as_slice).unwrap_or(&[]) {
+                if !scores.contains_key(&idx) {
                     scores.insert(idx, boost * 0.3);
                 }
             }
@@ -384,8 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn line_budget_skips_oversized_and_backfills() {
-        let results = vec![
+    fn line_budget_skips_oversized_and_backfills() {        let results = vec![
             budget_chunk(1, 100),  // 100 行，装得下
             budget_chunk(200, 500), // 301 行，超剩余预算 → 跳过
             budget_chunk(600, 650), // 51 行，回填
@@ -805,8 +1080,23 @@ pub fn search_hybrid(
     alpha: Option<f64>,
     selector: Option<&[usize]>,
     graph: Option<&DependencyGraph>,
+    file_chunk_map: &HashMap<String, Vec<usize>>,
+    path_stats: &PathStats,
 ) -> Vec<SearchResult> {
     let alpha_weight = resolve_alpha(query, alpha);
+    let query_started = std::time::Instant::now();
+    let mut last_mark = query_started;
+    let mut mark = |label: &str| {
+        if std::env::var_os("SEMBLE_RS_TIMING").is_some() {
+            let now = std::time::Instant::now();
+            eprintln!(
+                "[semble_rs timing] q_{label}=+{}ms total={}ms",
+                (now - last_mark).as_millis(),
+                (now - query_started).as_millis()
+            );
+            last_mark = now;
+        }
+    };
     // Long issue-style queries explore under a line budget, so their emitted
     // regions are trimmed around query matches; short queries keep full chunks.
     let focused_view = extract_focused_query(query);
@@ -827,12 +1117,56 @@ pub fn search_hybrid(
             return search_bm25(query, bm25_index, chunks, top_k, selector);
         }
     };
+    mark("encode_query");
     let semantic_results = semantic_index.query(&query_embedding, candidate_count, selector);
+    mark("semantic_scan");
     let semantic_scores: HashMap<usize, f64> = semantic_results
         .iter()
         .map(|&(idx, dist)| (idx, (1.0 - dist) as f64))
         .collect();
     let tokens = expand_query_tokens(&tokenize_query(query));
+    // Lexical-evidence-adaptive semantic weight. BM25 only carries real
+    // evidence when the query's matched tokens are RARE in the corpus
+    // (identifiers); matches on common vocabulary are noise that suppresses
+    // semantic winners on concept-mismatch queries. Evidence = mean
+    // normalized IDF of the query tokens (absent tokens count 0), and the
+    // fusion weight shifts toward the semantic channel as evidence drops.
+    // Identifier-rich queries keep the query-class alpha untouched. Measured
+    // on the cosqa dev500 split. The same evidence value gates rerank
+    // strength (see rerank::apply): weak-evidence queries have no reliable
+    // lexical/path prior, so the late-interaction reranker may reorder
+    // strongly; identifier-rich queries keep the first-stage prior.
+    let idf_span = (bm25_index.num_docs() as f64).ln().max(1.0);
+    let evidence: f64 = if tokens.is_empty() {
+        1.0
+    } else {
+        tokens
+            .iter()
+            .filter_map(|t| bm25_index.idf_of(t.as_str()))
+            .map(|idf| ((idf - 1.0) / idf_span).clamp(0.0, 1.0))
+            .sum::<f64>()
+            / tokens.len() as f64
+    };
+    let alpha_weight = if is_symbol_query(query)
+        || crate::tokens::contains_cjk_or_hangul(query)
+        || std::env::var("SEMBLE_ADAPTIVE_ALPHA").ok().as_deref() == Some("off")
+    {
+        // Symbol lookups live on exact lexical matches, and CJK queries rely
+        // on BM25 + expansion ordering (the static code model's Chinese
+        // semantic channel is its weakest; measured top-1 regressions on zh
+        // queries when shifting weight to it).
+        alpha_weight
+    } else {
+        let gain = std::env::var("SEMBLE_ADAPTIVE_ALPHA_GAIN")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.2);
+        if gain <= 0.0 || tokens.is_empty() {
+            alpha_weight
+        } else {
+            (alpha_weight + (1.0 - alpha_weight) * (1.0 - evidence) * gain).min(0.95)
+        }
+    };
     // Rank order for RRF: BM25 candidates sorted by descending score.
     let mut bm25_ranked: Vec<usize> = Vec::new();
     let bm25_scores: HashMap<usize, f64> = if !tokens.is_empty() {
@@ -852,6 +1186,7 @@ pub fn search_hybrid(
         HashMap::new()
     };
 
+    mark("bm25_scan");
     let norm_semantic = normalize_scores(&semantic_scores);
     let norm_bm25 = normalize_scores(&bm25_scores);
 
@@ -955,11 +1290,56 @@ pub fn search_hybrid(
             combined
         };
 
+    // File-level evidence aggregation: users read files, not chunks. When
+    // several chunks of one file each match moderately, the file is relevant
+    // even if no single chunk wins its section of the pool. Sum each file's
+    // top-3 fused scores, min-max normalize across candidate files, and pour
+    // a small multiple back onto every chunk of that file. Measured flat on
+    // cosqa dev500 (single-chunk-dominated corpus) - default off, kept as a
+    // SEMBLE_FILE_EVIDENCE knob for multi-chunk repos.
+    let file_evidence_w = std::env::var("SEMBLE_FILE_EVIDENCE")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    if file_evidence_w > 0.0 && !file_chunk_map.is_empty() {
+        let mut file_evidence: Vec<(&String, f64)> = file_chunk_map
+            .iter()
+            .filter_map(|(file, idxs)| {
+                let mut top: Vec<f64> = idxs
+                    .iter()
+                    .filter_map(|i| combined.get(i).copied())
+                    .collect();
+                if top.is_empty() {
+                    return None;
+                }
+                top.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+                top.truncate(3);
+                Some((file, top.iter().sum()))
+            })
+            .collect();
+        if let Some(&(_, max_ev)) = file_evidence.iter().max_by(|a, b| {
+            a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
+        }) {
+            if max_ev > 0.0 {
+                file_evidence.sort_by(|a, b| a.0.cmp(b.0));
+                for (file, ev) in file_evidence {
+                    let share = (ev / max_ev) * file_evidence_w;
+                    for idx in &file_chunk_map[file] {
+                        if combined.contains_key(idx) {
+                            *combined.get_mut(idx).unwrap() += share;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Artifact-intent second pass: weak-evidence artifacts (DDL, configs,
     // docs) often miss the fused candidate pool entirely, so the intent boost
     // in rerank would never see them. When the query asks for an artifact,
     // run a BM25 pass restricted to matching extensions and inject its best
     // hits at a floor relative to the current best combined score.
+    mark("fuse");
     if let Some(exts) = crate::ranking::penalties::artifact_intent_extensions(query) {
         if !tokens.is_empty() {
             let mut mask = vec![false; chunks.len()];
@@ -1035,30 +1415,44 @@ pub fn search_hybrid(
     // Use the controlled projection only for whitespace-based candidate
     // boosts. BM25, path scoring, and displayed match lines retain the user's
     // original query so translation cannot erase exact lexical evidence.
+    mark("focused_merge");
     let ranking_query = semantic_text;
     apply_query_boost(&mut combined, &ranking_query, chunks);
+    mark("boost_query");
     boost_sibling_chunks(&mut combined, chunks, &ranking_query);
+    mark("boost_sibling");
 
     if let Some(g) = graph {
-        boost_from_graph(&mut combined, chunks, g);
+        boost_from_graph(&mut combined, chunks, file_chunk_map, g);
     }
+    mark("boosts");
 
     let aggregated = aggregate_file_scores(&combined, chunks);
     let best_aggregate = aggregated.values().copied().fold(0.0, f64::max);
     let path_scores = if is_symbol_query(query) {
         HashMap::new()
     } else {
-        file_path_scores(query, chunks)
+        file_path_scores_with_stats(query, path_stats)
     };
     let path_weight = path_score_weight(query);
-    let version_scores = file_version_scores(query, chunks);
+    let version_scores = file_version_scores_with_stats(query, path_stats);
     let candidate_paths = aggregated
         .keys()
         .map(|&idx| chunks[idx].file_path.as_str())
         .collect::<Vec<_>>();
     let filename_scores = filename_path_scores(query, &candidate_paths);
     let action_filename_scores = action_filename_path_scores(query, &candidate_paths);
-    let issue_path_scores_map = issue_file_path_scores(query, chunks);
+    // The issue-path map is only read for candidate paths; dedup keeps the
+    // per-path lowercase work proportional to unique candidate files.
+    let mut seen_candidate_paths: std::collections::HashSet<&str> =
+        std::collections::HashSet::with_capacity(candidate_paths.len());
+    let unique_candidate_paths: Vec<&str> = candidate_paths
+        .iter()
+        .copied()
+        .filter(|p| seen_candidate_paths.insert(p))
+        .collect();
+    let issue_path_scores_map =
+        issue_file_path_scores_for_paths(query, &unique_candidate_paths);
     let combined: HashMap<usize, f64> = aggregated
         .into_iter()
         .map(|(idx, score)| {
@@ -1143,7 +1537,22 @@ pub fn search_hybrid(
             )
         })
         .collect();
-    let ranked = rerank_topk(&combined, chunks, top_k, alpha_weight < 1.0, query);
+    mark("heuristics");
+    // Diversification/rerank pool floor. Default 0 = historical behavior
+    // (pool == top_k when rerank is off): a wider floor measured as pure
+    // churn on reg121 (3 up / 5 down, no hit1 change) and flat on dev500.
+    // Kept as a knob; LateOn rerank still widens its own pool.
+    let pool_floor = std::env::var("SEMBLE_DIV_POOL")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let rerank_pool = if crate::rerank::rerank_disabled() || contains_cjk_or_hangul(query) {
+        top_k.max(pool_floor)
+    } else {
+        top_k.max(pool_floor).max(crate::rerank::rerank_pool_size())
+    };
+    let ranked = rerank_topk(&combined, chunks, rerank_pool, alpha_weight < 1.0, query);
+    mark("rerank");
 
     let mut results: Vec<SearchResult> = ranked
         .into_iter()
@@ -1156,11 +1565,15 @@ pub fn search_hybrid(
             }
         })
         .collect();
+    mark("match_lines");
     if focused_view.is_some() {
         let anchor_terms = extract_anchor_terms(query);
         let anchors = anchor_weights(&anchor_terms, bm25_index);
         refine_result_regions(&mut results, encoder, &query_embedding, &anchors);
     }
+    mark("refine");
 
-    filter_low_scores(results)
+    let results = filter_low_scores(results);
+    // LateOn late-interaction rerank (English queries only, best-effort).
+    crate::rerank::apply(query, results, top_k, evidence)
 }

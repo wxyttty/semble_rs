@@ -10,7 +10,14 @@ Status: proposed
 > - **路径 B：MLX (mlx-embeddings)** — **否决**。速度最快（1017 encodes/s batch16）但数值全错（vs ONNX token cos 0.0125）：其 ModernBERT 对 LateOn 的 sans_pos + local/global 混合 attention 配置处理有缺陷，需要修库代码，不可用。
 > - **路径 C：candle + Metal（纯 Rust）** — **可行且推荐**。candle-transformers 0.9.2 的 modernbert 原生支持 sliding window + RoPE；权重键无 model. 前缀需 rename_f 剥离；dense 层手动 reshape+matmul；**必须 candle-nn 开 metal feature**（否则 CustomOp3 rotary 落到默认报错 "no metal implementation for rotary-emb"）。实测：candle CPU 143/s，**Metal 342/s（2.4×）**，数值 parity：Metal vs CPU diff 8.6e-6，**candle vs ONNX 管线 token cos = 1.00000**。价值：可进程内集成进 semble 引擎（无 Python/IPC 依赖）。
 >
-> 后续若做重排器集成，以路径 C 为基础：candle + Metal 直接嵌入 semble，重排 20 docs 约 59ms，与 HANDOFF 历史数据（~106ms ONNX）比有提升且摆脱 Python。
+> **2026-08-29 T3×LateOn 中文实测（判决：中文禁用 LateOn 重排，数据铁证）**：重建 T3（复现全流程：MLX featurize 36min + CPU distill 22min + tokenlearn 12min + vq 量化，val 0.00097 与原版逐位一致）后跑 jc-zh/oc-zh 双侧 A/B（首步 top-30 → LateOn MaxSim 重排 → top-5）：
+>
+> | 基准 | T3 裸 | T3+LateOn | Δ |
+> |---|---|---|---|
+> | jc-zh | 156.0 (52.0%) | 105.0 (35.0%) | **-51.0 / -17pt** |
+> | oc-zh | 101.5 (33.8%) | 80.0 (26.7%) | **-21.5 / -7.1pt** |
+>
+> jc-zh top1 16→8，oc-zh top1 9→2。判别力探针：三对中文 query 正负样本 MaxSim 分差仅 0.02-0.86（边缘翻转），与 HANDOFF "LateOn fails on zh，CJK 门控关闭"结论一致并给出量化依据。**结论：T3 中文场景必须裸跑；LateOn 仅限英文 query 门控使用**（与现有引擎门控策略一致）。另：LateOn 重排在批量循环下有 GPU 内存累积问题（zcode 独立发现：candle Metal 缓冲区不随查询释放，活动监视器 footprint 可达 10-15G，ps RSS 仅 192M），修复为默认 CPU、Metal 显式 opt-in（SEMBLE_RERANK_DEVICE=metal），CPU 分数与 Metal 逐位一致且延迟更低（~110ms vs 250ms）——两个独立实测互相印证 LateOn 中文无效 + 内存治理结论。
 
 
 > **2026-08-28 目标修正**：用户实际需求是**中文+英文**代码检索；eval_set_100 的 korean 类目是上游作者的评测集产物，与需求无关。多语言探针改以中文 query 为准，韩文数据仅作旁证。
@@ -75,6 +82,12 @@ Status: proposed
 > （c）**R2 证伪**：cosqa-train 语料注入后 cosqa 几乎不涨（0.28→0.29），oc/jc 四项全回退（jc-en 152→132，oc-zh 110→99）。19.6k 单函数英文碎片挤占 12k 域内中英语料，领域向量被稀释。堆英文语料补泛化的路线关闭。
 >
 > （d）事故与修复：R2 训练脚本输出路径未改，覆盖了 T1——已用确定性流程重训恢复（val 0.00096 与原版一致）；教训：多代实验产物必须代际隔离命名。附带：训练 vq 压缩矩阵会 pad_idx 越界断言失败，续训必须用全词表 T1/T4，训后再量化。
+>
+> **2026-08-31 4B teacher 路线（判决：4B teacher 蒸馏批品，0.6B 保持最优）**：受 4B teacher 探针 zh MRR 0.911（ vs 0.6B 0.827，+10pt）驱动，试跡 4B teacher 蒸馏。4B 全词表 distill 在 CPU 上预估 50h（1.2 token/s），不可行；改用 E2(0.6B init)+4B 目标的 tokenlearn 路线。工程链：MLX featurize 4B 句向量 12000×2560（188min，peak 8.0G）→ PCA(256) 保留 77.2% 方差 → tokenlearn 回归 13ep early stop val 0.000845 → vq10k+int8 量化 q9（9.1MB）。**四基准 A/B：T9 总 531.5 vs T3 总 556.0，全面劣化 − 24.5分（jc-en −10、oc-en −10.5、jc-zh −5、oc-zh +1）**。根因：init 几何是 0.6B 的，tokenlearn 仅拉 256d 静态空间逼近 4B PCA(256) 目标；4B 的 2560→256 降维述友仅 77.2% 方差，强判别力在降维中大量丢失，且 init/target 几何错配反而扭曲原 0.6B 适配。真正盘 4B 收益需 50h 4B 全词表蒸馏让 init 同为 4B 几何，CPU 不现实。**4B teacher 路线关闭，T3(0.6B) 仍是终推萠。**
+>
+> **2026-08-30 多语言 teacher 扫描（qwen3-m2v/scan_teachers.py，可复用）**：项目放弃后用户同 意保留扫描能力。本机探针（semble_rs/src 语料 10 zh + 4 en query）结果：**Qwen3-Embedding-0.6B zh MRR 0.827 / en 1.000（load 5.8s，encode 143s，1024d）**；Qodo-Embed-1-1.5B（CoIR 68.5，架构 Qwen2-1.5B，1536d）zh 0.678 / en 0.5，load 31.6s，**encode 4049s（慢 28×，厚盘下载 5.8GB + CPU fp16 推理慢）**，peak 3.81GB；Qwen3-4B 预估 fp16 8.0GB 超内存预算 6GB 跳过；Conan-embedding-v2 **无公开权重（API-only，腾讯云付费接口）**，不可本地蒸馏。**结论：Qwen3-0.6B 仍是本地可用的最优 teacher**；Qodo 探针表现劣于 Qwen3-0.6B 且推理成本高 28×，无需再试。脚本带内存预算门控（加载前估算 fp16 权重，>预算即跳过，防 OOM 重演）。脚本位置 qwen3-m2v/scan_teachers.py + 结果 results/teacher_scan.json。
+>
+> **2026-08-30 MCP 指导层英文门控落地**：翻译门控被用户否决（“不如写到指导里，mcp 接入的 agents 的 llm 会知道直接用英文查”）——改为在 src/mcp.rs 的 initialize instructions 与 search tool description 中明确：**始终用英文写 query**（嵌入模型与重排器均为英文调优，中文 query 实测显著更差）。数据支撑：T3 jc-zh 52.0% vs 翻译到英文后接 LateOn 重排的理论上限更高；candle Metal flush 旋钮（CANDLE_METAL_COMPUTE_PER_BUFFER）验证不改变排序、仅性能/内存旋钮，重排默认 CPU 不变。cargo build --release 通过，instructions 生效验证完成。
 
 ## Problem
 

@@ -242,12 +242,7 @@ pub(crate) fn load_embeddings_raw(path: &Path, count: usize, dim: usize) -> Opti
     if bytes.len() != count * 4 {
         return None;
     }
-    Some(
-        bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect(),
-    )
+    Some(crate::encoder::f32_vec_from_le_bytes(bytes, count))
 }
 
 #[cfg(test)]

@@ -200,38 +200,58 @@ fn extract_symbol_name(query: &str) -> &str {
     q
 }
 
-fn chunk_defines_symbol(chunk: &Chunk, symbol_name: &str) -> bool {
-    chunk_defines_symbol_mode(chunk, symbol_name, true)
+/// Per-name matchers compiled once per query. Compiling inside the per-chunk
+/// loops cost a `Regex::new` per chunk per name (thousands of times per query
+/// on large repos); the patterns depend only on the name.
+struct SymbolMatcher {
+    name: String,
+    general: Option<Regex>,
+    sql: Option<Regex>,
+    mention: Option<Regex>,
 }
 
-/// `syntax_tree` selects the declaration-set read: bare symbol lookups want
-/// every defining site (fast set membership, complete receiver methods);
-/// natural-language queries keep the keyword regex, whose top-level-only
-/// bias is the better prior for "which of these same-named definitions is
-/// the one the issue means" - measured on dev702 as +11/-6 top-1 otherwise.
-fn chunk_defines_symbol_mode(chunk: &Chunk, symbol_name: &str, syntax_tree: bool) -> bool {
-    if syntax_tree {
-        if let Some(language) = chunk.language.as_deref() {
-            if !crate::chunking::definition_node_kinds(language).is_empty() {
-                return chunk.symbols.iter().any(|s| s == symbol_name);
-            }
+impl SymbolMatcher {
+    fn compile(name: &str) -> Self {
+        let escaped = regex::escape(name);
+        let ns_prefix = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\.|::))*";
+        let tail = format!(r"\s+{ns_prefix}{escaped}(?:\s|[<({{\[;:]|$)");
+        let general = Regex::new(&format!(r"(?m)(?:^|\s)(?:{}){tail}", &*DEFINITION_KEYWORD_BODY)).ok();
+        let sql = Regex::new(&format!(r"(?mi)(?:^|\s)(?:{}){tail}", &*SQL_KEYWORD_BODY)).ok();
+        let mention =
+            Regex::new(&format!(r"(?m)(?:^|[^A-Za-z0-9_]){escaped}(?:$|[^A-Za-z0-9_])")).ok();
+        Self {
+            name: name.to_string(),
+            general,
+            sql,
+            mention,
         }
     }
-    let escaped = regex::escape(symbol_name);
-    let ns_prefix = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\.|::))*";
-    let tail = format!(r"\s+{ns_prefix}{escaped}(?:\s|[<({{\[;:]|$)");
 
-    let general = format!(r"(?m)(?:^|\s)(?:{}){tail}", &*DEFINITION_KEYWORD_BODY);
-    let sql = format!(r"(?mi)(?:^|\s)(?:{}){tail}", &*SQL_KEYWORD_BODY);
+    /// `syntax_tree` selects the declaration-set read: bare symbol lookups want
+    /// every defining site (fast set membership, complete receiver methods);
+    /// natural-language queries keep the keyword regex, whose top-level-only
+    /// bias is the better prior for "which of these same-named definitions is
+    /// the one the issue means" - measured on dev702 as +11/-6 top-1 otherwise.
+    fn defines_mode(&self, chunk: &Chunk, syntax_tree: bool) -> bool {
+        if syntax_tree {
+            if let Some(language) = chunk.language.as_deref() {
+                if !crate::chunking::definition_node_kinds(language).is_empty() {
+                    return chunk.symbols.iter().any(|s| *s == self.name);
+                }
+            }
+        }
+        self.general.as_ref().is_some_and(|re| re.is_match(&chunk.content))
+            || self.sql.as_ref().is_some_and(|re| re.is_match(&chunk.content))
+    }
 
-    Regex::new(&general).is_ok_and(|re| re.is_match(&chunk.content))
-        || Regex::new(&sql).is_ok_and(|re| re.is_match(&chunk.content))
+    fn mentions(&self, chunk: &Chunk) -> bool {
+        self.mention.as_ref().is_some_and(|re| re.is_match(&chunk.content))
+    }
 }
 
-fn chunk_mentions_symbol(chunk: &Chunk, symbol_name: &str) -> bool {
-    let escaped = regex::escape(symbol_name);
-    let pattern = format!(r"(?m)(?:^|[^A-Za-z0-9_]){escaped}(?:$|[^A-Za-z0-9_])");
-    Regex::new(&pattern).is_ok_and(|re| re.is_match(&chunk.content))
+/// Compile the matchers once for the whole query.
+fn compile_symbol_matchers(names: &HashSet<String>) -> Vec<SymbolMatcher> {
+    names.iter().map(|name| SymbolMatcher::compile(name)).collect()
 }
 
 fn stem_matches(stem: &str, name: &str) -> bool {
@@ -244,13 +264,14 @@ fn stem_matches(stem: &str, name: &str) -> bool {
 
 fn definition_tier(
     chunk: &Chunk,
+    matchers: &[SymbolMatcher],
     names: &HashSet<String>,
     boost_unit: f64,
     syntax_tree: bool,
 ) -> Option<f64> {
-    if !names
+    if !matchers
         .iter()
-        .any(|name| chunk_defines_symbol_mode(chunk, name, syntax_tree))
+        .any(|m| m.defines_mode(chunk, syntax_tree))
     {
         return None;
     }
@@ -284,10 +305,11 @@ fn boost_symbol_definitions(
     }
 
     let boost_unit = max_score * DEFINITION_BOOST_MULTIPLIER;
+    let matchers = compile_symbol_matchers(&names);
 
     let existing: Vec<usize> = scores.keys().cloned().collect();
     for idx in existing {
-        if let Some(tier) = definition_tier(&chunks[idx], &names, boost_unit, true) {
+        if let Some(tier) = definition_tier(&chunks[idx], &matchers, &names, boost_unit, true) {
             *scores.entry(idx).or_default() += tier;
         }
     }
@@ -296,12 +318,16 @@ fn boost_symbol_definitions(
     // as `mod.rs` or `index.ts`, whose filename cannot identify the symbol.
     // Existing candidates still need the re-export boost; otherwise merely
     // reaching the candidate pool suppresses the public entrypoint signal.
+    let symbol_matcher = matchers
+        .iter()
+        .find(|m| m.name == symbol_name)
+        .expect("query symbol is always in the matcher set");
     for (idx, chunk) in chunks.iter().enumerate() {
         if !is_entry_point(&chunk.file_path) {
             continue;
         }
-        if !chunk_defines_symbol(chunk, symbol_name) {
-            if chunk_mentions_symbol(chunk, symbol_name) {
+        if !symbol_matcher.defines_mode(chunk, true) {
+            if symbol_matcher.mentions(chunk) {
                 *scores.entry(idx).or_default() += boost_unit * 0.5;
             }
             continue;
@@ -323,6 +349,27 @@ fn boost_symbol_definitions(
     }
 }
 
+/// Case-insensitive prefix test: `hay` starts with `prefix` ignoring ASCII case.
+fn ascii_ci_prefix(hay: &[u8], prefix: &[u8]) -> bool {
+    hay.len() >= prefix.len() && hay[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+/// Underscore-skipping case-insensitive prefix test: the non-underscore bytes
+/// of `stem_raw` must equal the leading bytes of `sym` ignoring ASCII case.
+fn ascii_stem_norm_prefix_matches(stem_raw: &[u8], sym: &[u8]) -> bool {
+    let mut si = 0usize;
+    for &b in stem_raw {
+        if b == b'_' {
+            continue;
+        }
+        if si >= sym.len() || !sym[si].eq_ignore_ascii_case(&b) {
+            return false;
+        }
+        si += 1;
+    }
+    true
+}
+
 fn boost_embedded_symbols(
     scores: &mut HashMap<usize, f64>,
     query: &str,
@@ -338,10 +385,11 @@ fn boost_embedded_symbols(
     }
 
     let boost_unit = max_score * DEFINITION_BOOST_MULTIPLIER * EMBEDDED_SYMBOL_BOOST_SCALE;
+    let matchers = compile_symbol_matchers(&names);
 
     let existing: Vec<usize> = scores.keys().cloned().collect();
     for idx in existing {
-        if let Some(tier) = definition_tier(&chunks[idx], &names, boost_unit, false) {
+        if let Some(tier) = definition_tier(&chunks[idx], &matchers, &names, boost_unit, false) {
             *scores.entry(idx).or_default() += tier;
         }
     }
@@ -351,22 +399,38 @@ fn boost_embedded_symbols(
         if scores.contains_key(&idx) {
             continue;
         }
-        let stem = Path::new(&chunk.file_path)
+        let raw_stem = Path::new(&chunk.file_path)
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        let stem_norm = stem.replace('_', "");
-        let matched = symbols_lower.iter().any(|sym| {
-            stem == *sym
-                || stem_norm == *sym
-                || (stem.len() >= EMBEDDED_STEM_MIN_LEN && sym.starts_with(&stem))
-                || (stem_norm.len() >= EMBEDDED_STEM_MIN_LEN && sym.starts_with(&stem_norm))
-        });
+            .unwrap_or("");
+        // Query symbols are pure ASCII; for ASCII stems the lowercase/underscore
+        // normalisation below is reproduced with byte comparisons, avoiding two
+        // String allocations per chunk per query. Non-ASCII stems keep the
+        // original Unicode-aware path.
+        let matched = if raw_stem.is_ascii() {
+            let raw = raw_stem.as_bytes();
+            let norm_len = raw.iter().filter(|&&b| b != b'_').count();
+            symbols_lower.iter().any(|sym| {
+                let sb = sym.as_bytes();
+                raw.eq_ignore_ascii_case(sb)
+                    || (norm_len == sb.len() && ascii_stem_norm_prefix_matches(raw, sb))
+                    || (raw.len() >= EMBEDDED_STEM_MIN_LEN && ascii_ci_prefix(sb, raw))
+                    || (norm_len >= EMBEDDED_STEM_MIN_LEN && ascii_stem_norm_prefix_matches(raw, sb))
+            })
+        } else {
+            let stem = raw_stem.to_lowercase();
+            let stem_norm = stem.replace('_', "");
+            symbols_lower.iter().any(|sym| {
+                stem == *sym
+                    || stem_norm == *sym
+                    || (stem.len() >= EMBEDDED_STEM_MIN_LEN && sym.starts_with(&stem))
+                    || (stem_norm.len() >= EMBEDDED_STEM_MIN_LEN && sym.starts_with(&stem_norm))
+            })
+        };
         if !matched {
             continue;
         }
-        if let Some(tier) = definition_tier(chunk, &names, boost_unit, false) {
+        if let Some(tier) = definition_tier(chunk, &matchers, &names, boost_unit, false) {
             scores.insert(idx, tier);
         }
     }
@@ -377,8 +441,8 @@ fn boost_embedded_symbols(
     // evidence, so add to existing scores instead of skipping them.
     for (idx, chunk) in chunks.iter().enumerate() {
         if !is_entry_point(&chunk.file_path)
-            || !names.iter().any(|name| chunk_mentions_symbol(chunk, name))
-            || names.iter().any(|name| chunk_defines_symbol(chunk, name))
+            || !matchers.iter().any(|m| m.mentions(chunk))
+            || matchers.iter().any(|m| m.defines_mode(chunk, false))
         {
             continue;
         }

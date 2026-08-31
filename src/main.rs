@@ -287,9 +287,28 @@ enum Commands {
     },
 }
 
+/// Bench-only orphan guard: the eval harnesses spawn `semble_rs bench` as a
+/// multi-GB child; if the wrapper is SIGKILLed, catch-base-exception handlers
+/// cannot run and the child would keep holding its index. Polling getppid
+/// covers even kill -9 (parent death re-parents to launchd). Daemon thread:
+/// never blocks normal exit.
+fn spawn_parent_guard() {
+    let initial = std::os::unix::process::parent_id();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if std::os::unix::process::parent_id() != initial {
+            std::process::exit(1);
+        }
+    });
+}
+
 fn main() {
     env_logger::init();
     let cli = Cli::parse();
+
+    if matches!(cli.command, Commands::Bench { .. }) {
+        spawn_parent_guard();
+    }
 
     match cli.command {
         Commands::Tree {
@@ -655,13 +674,22 @@ fn main() {
                     .map(|r| r.chunk.file_path.as_str())
                     .collect();
                 let qid = v.get("qid").and_then(|x| x.as_str()).unwrap_or("");
+                let scored: Vec<_> = results
+                    .iter()
+                    .map(|r| serde_json::json!({"path": r.chunk.file_path, "score": r.score}))
+                    .collect();
                 let _ = writeln!(
                     writer,
                     "{}",
-                    serde_json::json!({"qid": qid, "docs": docs})
+                    serde_json::json!({"qid": qid, "docs": docs, "results": scored})
                 );
             }
             let _ = writer.flush();
+            if std::env::var_os("SEMBLE_RS_TIMING").is_some()
+                || std::env::var_os("SEMBLE_MEM_REPORT").is_some()
+            {
+                eprintln!("[semble_rs mem] bench_done peak={:.0}MB", semble::peak_rss_mb());
+            }
         }
         Commands::Search {
             query,

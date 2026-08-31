@@ -147,6 +147,17 @@ pub fn contains_cjk(text: &str) -> bool {
     text.chars().any(is_cjk_char)
 }
 
+/// Query-gate helper: CJK ideographs AND Hangul. Non-Latin queries lean on
+/// the lexical channel (the static code model's semantic space and the
+/// reranker are English-trained); indexing keeps using `is_cjk_char` so
+/// Korean content tokenization is unchanged.
+pub fn contains_cjk_or_hangul(text: &str) -> bool {
+    text.chars().any(|ch| {
+        is_cjk_char(ch)
+            || matches!(ch, '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}')
+    })
+}
+
 pub fn is_architecture_query(query: &str) -> bool {
     let lower = query.trim().to_ascii_lowercase();
     let has_english_question = lower

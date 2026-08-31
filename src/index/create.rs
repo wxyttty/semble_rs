@@ -142,36 +142,6 @@ pub(crate) fn process_one_file(
 
 
 /// Parallel per-chunk tokenization for BM25 document construction.
-pub(crate) fn build_bm25_documents(
-    chunks: &[Chunk],
-) -> (Vec<Vec<String>>, u128) {
-    let started = Instant::now();
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .clamp(1, 16);
-    let tok_slice = chunks.len().div_ceil(workers).max(1);
-    let docs = std::thread::scope(|scope| {
-        let parts: Vec<_> = chunks
-            .chunks(tok_slice)
-            .map(|slice| {
-                scope.spawn(move || {
-                    slice
-                        .iter()
-                        .map(|chunk| tokenize(&enrich_for_bm25_for_cache(chunk)))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        parts
-            .into_iter()
-            .flat_map(|h| h.join().expect("bm25 tokenizer panicked"))
-            .collect()
-    });
-    (docs, started.elapsed().as_millis())
-}
-
-
 #[derive(Debug, Default)]
 pub(crate) struct StampDiff {
     pub removed: Vec<String>,
@@ -208,7 +178,6 @@ pub(crate) fn diff_file_stamps(
 /// alongside the patched payload by the caller.
 pub(crate) struct RefreshSidecars {
     pub flat_embeddings: Vec<f32>,
-    pub bm25_docs: Vec<Vec<String>>,
     pub reused_rows: usize,
 }
 
@@ -366,15 +335,17 @@ pub(crate) fn apply_incremental_refresh(
         );
     }
 
-    // BM25 rebuild: parallel tokenization + index construction, persisted in
+    // BM25 rebuild: streaming tokenization + index construction, persisted in
     // the binary format the warm loader reads.
-    let (bm25_docs, tokenize_ms) = build_bm25_documents(&new_chunks);
-    let bm25_index = crate::bm25::Bm25Index::new(&bm25_docs);
+    let bm25_started = Instant::now();
+    let bm25_index = crate::bm25::Bm25Index::build_streaming(new_chunks.len(), |i| {
+        crate::tokens::tokenize(&enrich_for_bm25_for_cache(&new_chunks[i]))
+    });
     let _ = bm25_index.save_binary(&crate::index::cache::bm25_sidecar_path(cache_path));
     if timing {
         eprintln!(
             "[semble_rs timing] incremental_bm25_tokenize={}ms",
-            tokenize_ms
+            bm25_started.elapsed().as_millis()
         );
     }
 
@@ -385,7 +356,6 @@ pub(crate) fn apply_incremental_refresh(
     payload.files = new_stamp.to_vec();
     Ok(RefreshSidecars {
         flat_embeddings: flat,
-        bm25_docs,
         reused_rows,
     })
 }
@@ -613,28 +583,35 @@ pub fn create_index_from_path(
         );
     }
 
-    let texts: Vec<String> = chunks.iter().map(|c| c.content.clone()).collect();
+    // Borrow chunk contents for encoding: no full-corpus text clone.
+    if timing {
+        eprintln!("[semble_rs mem] after_chunks peak={:.0}MB", crate::peak_rss_mb());
+    }
     // Raw, un-normalized embeddings: normalization belongs to SemanticIndex
     // alone so cached and freshly built indexes behave identically.
+    let refs: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
     let raw_embeddings = encoder
-        .encode_batch(&texts)
+        .encode_batch_refs(&refs)
         .context("Failed to encode chunks")?;
+    drop(refs);
     if timing {
         eprintln!(
-            "[semble_rs timing] encode_semantic={}ms",
-            started.elapsed().as_millis()
+            "[semble_rs mem] after_encode ms={} peak={:.0}MB",
+            started.elapsed().as_millis(),
+            crate::peak_rss_mb()
         );
     }
 
-    let (bm25_docs, tokenize_ms) = build_bm25_documents(&chunks);
     let new_started = Instant::now();
-    let bm25_index = Bm25Index::new(&bm25_docs);
+    let bm25_index = Bm25Index::build_streaming(chunks.len(), |i| {
+        crate::tokens::tokenize(&enrich_for_bm25_for_cache(&chunks[i]))
+    });
     if timing {
         eprintln!(
-            "[semble_rs timing] bm25_tokenize={}ms bm25_new={}ms",
-            tokenize_ms,
+            "[semble_rs timing] bm25_streaming_total={}ms",
             new_started.elapsed().as_millis()
         );
+        eprintln!("[semble_rs mem] after_bm25_new peak={:.0}MB", crate::peak_rss_mb());
     }
 
     // Corpus-mined CJK translation table; empty for repos without CJK text.
