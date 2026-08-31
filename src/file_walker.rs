@@ -61,6 +61,22 @@ pub fn file_types() -> Vec<(&'static str, FileType)> {
                 category: FileCategory::Code,
             },
         ),
+        // ES-module Node sources (.mjs/.cjs) are plain JavaScript syntax; the
+        // tree-sitter grammar applies unchanged.
+        (
+            ".mjs",
+            FileType {
+                language: "javascript",
+                category: FileCategory::Code,
+            },
+        ),
+        (
+            ".cjs",
+            FileType {
+                language: "javascript",
+                category: FileCategory::Code,
+            },
+        ),
         (
             ".ts",
             FileType {
