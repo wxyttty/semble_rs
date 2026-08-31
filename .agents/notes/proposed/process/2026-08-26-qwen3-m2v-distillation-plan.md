@@ -89,6 +89,8 @@ Status: proposed
 >
 > **2026-08-30 MCP 指导层英文门控落地**：翻译门控被用户否决（“不如写到指导里，mcp 接入的 agents 的 llm 会知道直接用英文查”）——改为在 src/mcp.rs 的 initialize instructions 与 search tool description 中明确：**始终用英文写 query**（嵌入模型与重排器均为英文调优，中文 query 实测显著更差）。数据支撑：T3 jc-zh 52.0% vs 翻译到英文后接 LateOn 重排的理论上限更高；candle Metal flush 旋钮（CANDLE_METAL_COMPUTE_PER_BUFFER）验证不改变排序、仅性能/内存旋钮，重排默认 CPU 不变。cargo build --release 通过，instructions 生效验证完成。
 
+> **2026-08-31 P1 T3+LateOn 端到端 cosqa 实测（三档矩阵，同脚本同条件 dev500）**：T3 off（纯首步）NDCG@10 **0.1559** / blend（默认 w=0.10）**0.1807** / full（w=1.0）**0.2190**；potion blend **0.3735** / full **0.4335**。三个结论：(1) **LateOn 对英文 cosqa 确实有效且两模型一致**（+6.3pt T3 / +5.7pt potion，复现 HANDOFF +8.1pt 量级），之前"T3+LateOn 无效"是**评测脚本 bug**——旧 runner 设 `SEMBLE_RERANK=on` 但 `rerank_disabled()` 只认 "off"，none/lateon 两条跑实际都是默认融合，结果逐字节相同；(2) **默认融合权重 w=0.10 几乎不改变排序**（500 query 仅少数改序），强收益需 `SEMBLE_RERANK_WEIGHT=1.0`；(3) **T3 英文域外劣势重排救不回**：T3+full 0.219 < potion+blend 0.374，差 15.5pt。证据：`qwen3-m2v/results/cosqa-{T3,potion}-{off,blend,full}.json`（已归档本目录 evidence）。
+
 ## Problem
 
 semble 默认嵌入模型是 `minishlab/potion-code-16M-v2`（英文专用 teacher CodeRankEmbed 的产物）。100-query 评测集（docs/benchmark_100.md）显示整体 R@1 75% / MRR 0.84 尚可，但 **korean 类目 R@1 仅 30%**，top-10 外失败案例全部是韩语 query——这是英文 teacher 的结构性短板。目标：用多语言 teacher（Qwen3-Embedding-0.6B）经 Model2Vec 蒸馏出体积相近、中韩英通用的静态模型，在同一评测集上打赢基线，尤其是 korean / nl_feature 类目。

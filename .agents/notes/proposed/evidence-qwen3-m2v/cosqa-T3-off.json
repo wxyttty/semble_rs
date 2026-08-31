@@ -1,0 +1,10 @@
+{
+ "summary": {
+  "n": 500,
+  "R@10": 0.27,
+  "MRR": 0.1212,
+  "NDCG@10": 0.1559,
+  "label": "cosqa-T3-off",
+  "mode": "off"
+ }
+}
