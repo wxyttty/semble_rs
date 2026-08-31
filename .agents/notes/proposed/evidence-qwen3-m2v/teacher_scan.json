@@ -1,0 +1,28 @@
+{
+  "Qwen/Qwen3-Embedding-0.6B": {
+    "model": "Qwen/Qwen3-Embedding-0.6B",
+    "zh_mrr": 0.827,
+    "en_mrr": 1.0,
+    "load_s": 5.8,
+    "encode_s": 142.6,
+    "dim": 1024
+  },
+  "Qodo/Qodo-Embed-1-1.5B": {
+    "model": "Qodo/Qodo-Embed-1-1.5B",
+    "zh_mrr": 0.678,
+    "en_mrr": 0.5,
+    "load_s": 31.6,
+    "encode_s": 4048.5,
+    "peak_rss_gb": 3.81,
+    "dim": 1536
+  },
+  "Qwen/Qwen3-Embedding-4B": {
+    "model": "Qwen/Qwen3-Embedding-4B",
+    "zh_mrr": 0.911,
+    "en_mrr": 1.0,
+    "load_s": 41.3,
+    "encode_s": 9808.1,
+    "peak_rss_gb": 4.37,
+    "dim": 2560
+  }
+}
