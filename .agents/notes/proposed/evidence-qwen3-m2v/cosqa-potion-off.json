@@ -1,0 +1,10 @@
+{
+ "summary": {
+  "n": 500,
+  "R@10": 0.486,
+  "MRR": 0.2806,
+  "NDCG@10": 0.329,
+  "label": "cosqa-potion-off",
+  "mode": "off"
+ }
+}

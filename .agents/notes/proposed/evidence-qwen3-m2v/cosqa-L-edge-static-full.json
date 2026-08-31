@@ -1,0 +1,10 @@
+{
+ "summary": {
+  "n": 500,
+  "R@10": 0.37,
+  "MRR": 0.1719,
+  "NDCG@10": 0.2186,
+  "label": "cosqa-L-edge-static-full",
+  "mode": "full"
+ }
+}
