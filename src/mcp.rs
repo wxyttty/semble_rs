@@ -35,6 +35,10 @@ struct ServerState {
 struct CacheEntry {
     index: SembleIndex,
     stamp: Option<RepoStamp>,
+    /// Throttle window for the per-call stamp validation (see index()):
+    /// stat-ing every indexed file on EVERY tool call costs ~2 syscalls per
+    /// file (16k files = 32k stats per query on openclaw-scale repos).
+    last_stamp_check: Option<std::time::Instant>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -165,7 +169,22 @@ impl ServerState {
 
     fn index(&mut self, repo: &str, content_scope: crate::file_walker::ContentScope) -> Result<&SembleIndex> {
         let cache_key = format!("{repo}\0{content_scope:?}");
+        // Stamp validation is throttled: within the window the previous
+        // check is trusted, so warm queries skip the per-file stat sweep
+        // (~2 syscalls per indexed file — 32k stats per query on a 16k-file
+        // repo). Past the window (or window disabled via =0) the full check
+        // runs; staleness found there still triggers the normal rebuild.
+        let window_ms: u64 = std::env::var("SEMBLE_STAMP_WINDOW_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(2000);
         let stale = self.indexes.get(&cache_key).is_some_and(|entry| {
+            let within_window = entry
+                .last_stamp_check
+                .is_some_and(|t| t.elapsed().as_millis() < window_ms as u128);
+            if within_window {
+                return false;
+            }
             entry
                 .stamp
                 .as_ref()
@@ -197,8 +216,18 @@ impl ServerState {
             } else {
                 RepoStamp::capture(Path::new(repo), &index)
             };
-            self.indexes
-                .insert(cache_key.clone(), CacheEntry { index, stamp });
+            self.indexes.insert(
+                cache_key.clone(),
+                CacheEntry {
+                    index,
+                    stamp,
+                    last_stamp_check: Some(std::time::Instant::now()),
+                },
+            );
+        } else if let Some(entry) = self.indexes.get_mut(&cache_key) {
+            // Entry served from cache: refresh the throttle window so
+            // consecutive warm calls skip the stat sweep.
+            entry.last_stamp_check = Some(std::time::Instant::now());
         }
         // Refresh recency for the entry actually being used.
         self.lru.retain(|k| k != &cache_key);

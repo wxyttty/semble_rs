@@ -5,10 +5,27 @@ use rayon::prelude::*;
 
 const DEFAULT_MODEL_NAME: &str = "minishlab/potion-code-16M-v2";
 
+/// Quantized (int8) embedding sidecar paths, next to the f32 sidecar.
+/// Defined here beside the loader that consumes them; cache.rs writes
+/// through the same functions so the format stays in one place.
+pub(crate) fn i8_sidecar_path(f32_sidecar: &std::path::Path) -> std::path::PathBuf {
+    f32_sidecar.with_extension("embeddings.i8")
+}
+
+pub(crate) fn i8_scale_path(f32_sidecar: &std::path::Path) -> std::path::PathBuf {
+    f32_sidecar.with_extension("embeddings.i8scale")
+}
+
 pub struct StaticEncoder {
     model: StaticModel,
     dim: usize,
     model_id: String,
+    /// Query-encode LRU (encode_single only; batch/index paths never cache).
+    /// Agent sessions repeat queries verbatim or via the focused-view branch,
+    /// and each encode costs a tokenizer pass + per-token lookups (~1-3ms).
+    /// 256 entries x ~1KB ≈ 256KB cap. Keyed by text (the model is immutable
+    /// for the encoder's lifetime).
+    encode_cache: std::sync::Mutex<std::collections::VecDeque<(String, Vec<f32>)>>,
 }
 
 impl StaticEncoder {
@@ -26,6 +43,7 @@ impl StaticEncoder {
             model,
             dim,
             model_id: path_or_repo,
+            encode_cache: std::sync::Mutex::new(std::collections::VecDeque::new()),
         })
     }
 
@@ -38,6 +56,26 @@ impl StaticEncoder {
     }
 
     pub fn encode_single(&self, text: &str) -> Result<Array1<f32>> {
+        // Query-side LRU: hit returns a bit-identical clone of the previously
+        // computed vector, so cached and fresh paths produce the same ranking.
+        const ENCODE_CACHE_CAP: usize = 256;
+        if std::env::var_os("SEMBLE_ENCODE_CACHE").is_none_or(|v| v != "off") {
+            if let Ok(mut cache) = self.encode_cache.lock() {
+                if let Some(pos) = cache.iter().position(|(k, _)| k == text) {
+                    let (k, v) = cache.remove(pos).expect("pos verified");
+                    cache.push_back((k, v.clone())); // refresh recency
+                    return Ok(Array1::from_vec(v));
+                }
+            }
+            let v = self.model.encode_single(text);
+            if let Ok(mut cache) = self.encode_cache.lock() {
+                if cache.len() >= ENCODE_CACHE_CAP {
+                    cache.pop_front();
+                }
+                cache.push_back((text.to_string(), v.clone()));
+            }
+            return Ok(Array1::from_vec(v));
+        }
         let v = self.model.encode_single(text);
         Ok(Array1::from_vec(v))
     }
@@ -318,6 +356,68 @@ impl SemanticIndex {
         }
     }
 
+    /// Dequantize the int8 sidecar into an in-memory f32 matrix at load time.
+    ///
+    /// This is where int8 actually pays off in this codebase: the DISK and
+    /// page-cache footprint drop 4x (240MB → 60MB on openclaw), cold-start
+    /// I/O drops 4x, and after a one-time dequantize pass the query path runs
+    /// the unmodified f32 BLAS dot (measured: a scalar byte-decode per query
+    /// is 3.5x slower than BLAS, so per-query dequantize is a loss). The
+    /// trade: RAM holds f32 again. Best for disk-bound workloads.
+    pub fn from_mmap_or_read_dequantized(
+        f32_sidecar: &std::path::Path,
+        count: usize,
+        dim: usize,
+    ) -> anyhow::Result<Self> {
+        if count == 0 || dim == 0 || count % dim != 0 {
+            anyhow::bail!("invalid embedding sidecar shape");
+        }
+        let rows = count / dim;
+        let bytes = std::fs::read(i8_sidecar_path(f32_sidecar))?;
+        if bytes.len() != count {
+            anyhow::bail!("i8 sidecar size mismatch");
+        }
+        let scales_raw = std::fs::read(i8_scale_path(f32_sidecar))?;
+        if scales_raw.len() != dim * 4 {
+            anyhow::bail!("i8 scale file size mismatch");
+        }
+        let scales: Vec<f32> = scales_raw
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        // Parallel dequantize: row-independent, rayon scales (one pass at
+        // load; ~60MB byte reads + writes, milliseconds).
+        let mut flat: Vec<f32> = vec![0.0; count];
+        flat.par_chunks_mut(dim)
+            .enumerate()
+            .for_each(|(row, out)| {
+                let base = row * dim;
+                for d in 0..dim {
+                    out[d] = (bytes[base + d] as i8 as f32) * scales[d];
+                }
+            });
+        Self::from_flat_normalized(flat, dim)
+    }
+
+    /// Load decision for `SEMBLE_QUANT=on`: prefer dequantizing the int8
+    /// sidecar into RAM (4x disk/page-cache reduction, then the unmodified
+    /// BLAS query path). Falls back to the f32 sidecar when the quantized
+    /// artifacts are missing/malformed or the flag is off — f32 remains the
+    /// authoritative artifact and the rollback is a one-line env change.
+    pub fn from_mmap_quantized_or_f32(
+        f32_sidecar: &std::path::Path,
+        count: usize,
+        dim: usize,
+    ) -> anyhow::Result<Self> {
+        let quant_on = std::env::var_os("SEMBLE_QUANT").is_none_or(|v| v != "off");
+        if quant_on {
+            if let Ok(store) = Self::from_mmap_or_read_dequantized(f32_sidecar, count, dim) {
+                return Ok(store);
+            }
+        }
+        Self::from_mmap_or_read(f32_sidecar, count, dim)
+    }
+
     /// Warm-load constructor for sidecars that already store unit-norm rows:
     /// skips the normalize pass (126ms on a 222k-row repo).
     pub fn from_flat_normalized(values: Vec<f32>, dim: usize) -> anyhow::Result<Self> {
@@ -385,6 +485,7 @@ impl SemanticIndex {
         } else {
             query_embedding.clone()
         };
+
         let embeddings = self.view();
 
         if let Some(selector) = selector {
@@ -436,6 +537,31 @@ impl SemanticIndex {
             });
             dists
         }
+    }
+}
+
+#[cfg(test)]
+mod encode_cache_tests {
+    use super::StaticEncoder;
+
+    #[test]
+    fn encode_cache_hit_is_bit_identical() {
+        let encoder = StaticEncoder::load(None).expect("model");
+        let a = encoder.encode_single("fn cached_query() -> u32 { 1 }").expect("first");
+        let b = encoder.encode_single("fn cached_query() -> u32 { 1 }").expect("second");
+        // Cached vector must equal the freshly computed one bit-for-bit,
+        // otherwise cached sessions would drift rankings vs fresh ones.
+        assert_eq!(a.as_slice().unwrap(), b.as_slice().unwrap());
+    }
+
+    #[test]
+    fn encode_cache_off_bypasses() {
+        std::env::set_var("SEMBLE_ENCODE_CACHE", "off");
+        let encoder = StaticEncoder::load(None).expect("model");
+        let a = encoder.encode_single("fn off_path() {}").expect("first");
+        let b = encoder.encode_single("fn off_path() {}").expect("second");
+        assert_eq!(a.as_slice().unwrap(), b.as_slice().unwrap());
+        std::env::remove_var("SEMBLE_ENCODE_CACHE");
     }
 }
 

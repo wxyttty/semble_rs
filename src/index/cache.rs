@@ -90,6 +90,12 @@ pub(crate) fn embed_input_version() -> u8 {
     } else if std::env::var_os("SEMBLE_EMBED_HEADER").is_none_or(|e| e != "off") {
         v |= 0b10; // header only
     }
+    // Quantization changes the READ path (which sidecar is loaded); folding
+    // it in gives quantized sessions their own cache entries, so turning the
+    // flag on never silently serves a session built without i8 sidecars.
+    if std::env::var_os("SEMBLE_QUANT").is_none_or(|e| e != "off") {
+        v |= 0b100;
+    }
     v
 }
 
@@ -392,29 +398,63 @@ pub(crate) fn write_meta(cache_path: &Path, root: &str) {
 /// sidecars, never the full payloads, so a scan is cheap even with many
 /// large indexes.
 pub(crate) fn cleanup_orphans(cache_dir: &Path) -> usize {
+    use std::collections::HashMap;
+    use std::time::SystemTime;
+
     let mut removed = 0usize;
     let Ok(entries) = fs::read_dir(cache_dir) else {
         return 0;
     };
+    // First pass: collect payload candidates (index-*.bin minus bm25
+    // sidecars - those belong to a payload and are only removed alongside
+    // it; treating them as standalone candidates relied on the "no meta →
+    // keep" branch, which was coincidence, not design).
+    let mut payloads: Vec<(PathBuf, Option<String>)> = Vec::new(); // (bin path, root)
     for entry in entries.flatten() {
         let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if !name.starts_with("index-") || !(name.ends_with(".bin") || name.ends_with(".json")) {
+        if !name.starts_with("index-") || !name.ends_with(".bin") || name.ends_with(".bm25.bin") {
             continue;
         }
-        let stem = path.with_extension("");
-        let meta_file = path.with_extension("meta.json");
-        let root = match fs::read_to_string(&meta_file)
+        let root = fs::read_to_string(path.with_extension("meta.json"))
             .ok()
             .and_then(|bytes| serde_json::from_str::<CacheEntryMeta>(&bytes).ok())
-        {
-            Some(meta) => meta.root,
-            // Legacy entry without meta: keep it, it will age out on the
-            // next version bump like every other legacy artifact.
-            None => continue,
+            .map(|meta| meta.root);
+        payloads.push((path, root));
+    }
+
+    // Second pass: same-root pruning. Model upgrades, scope switches, and
+    // embed-input changes all mint a new cache key; the old keys' roots
+    // still exist, so the orphan check below never reclaims them. Keep only
+    // the newest payload per root (payload mtime is authoritative - meta is
+    // written atomically alongside it).
+    let mut newest_by_root: HashMap<String, (SystemTime, PathBuf)> = HashMap::new();
+    for (path, root) in &payloads {
+        let Some(root) = root else { continue };
+        let mtime = fs::metadata(path)
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        match newest_by_root.get(root.as_str()) {
+            Some((t, p)) if *t >= mtime => {}
+            _ => {
+                newest_by_root.insert(root.clone(), (mtime, path.clone()));
+            }
+        }
+    }
+
+    for (path, root) in payloads {
+        let meta_file = path.with_extension("meta.json");
+        let superseded = match &root {
+            Some(r) => newest_by_root
+                .get(r.as_str())
+                .is_some_and(|(_, newest)| newest != &path),
+            None => false,
         };
-        let _ = stem; // stem unused beyond clarity
-        if !std::path::Path::new(&root).is_dir() {
+        let orphaned = match &root {
+            Some(r) => !std::path::Path::new(r).is_dir(),
+            None => false,
+        };
+        if superseded || orphaned {
             let _ = fs::remove_file(&path);
             let _ = fs::remove_file(path.with_extension("embeddings.f32le"));
             let _ = fs::remove_file(path.with_extension("bm25.bin"));
@@ -496,6 +536,69 @@ pub(crate) fn load_embeddings_raw(path: &Path, count: usize, dim: usize) -> Opti
     Some(crate::encoder::f32_vec_from_le_bytes(bytes, count))
 }
 
+/// Quantized (int8) embedding sidecar paths.
+pub(crate) fn i8_sidecar_path(path: &Path) -> PathBuf {
+    path.with_extension("embeddings.i8")
+}
+
+pub(crate) fn i8_scale_path(path: &Path) -> PathBuf {
+    path.with_extension("embeddings.i8scale")
+}
+
+/// Writes an int8-quantized copy of the embedding matrix alongside the f32
+/// sidecar: per-dim scale (max |v| over the column, / 127) in an f32le meta
+/// file, then one byte per element (`v / scale`, clamped to i8 range).
+/// The f32 sidecar stays authoritative - quantization is additive, never
+/// destructive.
+pub(crate) fn save_embeddings_i8(
+    f32_sidecar: &Path,
+    values: &[f32],
+    count: usize,
+    dim: usize,
+) -> Result<()> {
+    use anyhow::bail;
+    if count == 0 || dim == 0 || count % dim != 0 || values.len() != count {
+        bail!("invalid embedding shape for i8 quantization");
+    }
+    let rows = count / dim;
+    let mut scales = vec![f32::MIN; dim];
+    for row in 0..rows {
+        let base = row * dim;
+        for d in 0..dim {
+            let a = values[base + d].abs();
+            if a > scales[d] {
+                scales[d] = a;
+            }
+        }
+    }
+    for s in scales.iter_mut() {
+        if *s < f32::EPSILON {
+            *s = 1.0; // all-zero column: scale irrelevant, avoid div-by-zero
+        } else {
+            *s /= 127.0;
+        }
+    }
+    let mut bytes = Vec::with_capacity(count);
+    for row in 0..rows {
+        let base = row * dim;
+        for d in 0..dim {
+            let q = (values[base + d] / scales[d]).round().clamp(-127.0, 127.0) as i8;
+            bytes.push(q as u8);
+        }
+    }
+    let scale_bytes: Vec<u8> = scales.iter().flat_map(|s| s.to_le_bytes()).collect();
+    if let Some(parent) = f32_sidecar.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_i8 = f32_sidecar.with_extension("i8.tmp");
+    fs::write(&tmp_i8, bytes)?;
+    fs::rename(&tmp_i8, i8_sidecar_path(f32_sidecar))?;
+    let tmp_scale = f32_sidecar.with_extension("i8scale.tmp");
+    fs::write(&tmp_scale, scale_bytes)?;
+    fs::rename(&tmp_scale, i8_scale_path(f32_sidecar))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,6 +674,55 @@ mod tests {
         assert_eq!(loaded, values);
         // Truncated or oversized sidecars must be rejected, not silently used.
         assert!(load_embeddings_raw(&path, values.len() + 1, 3).is_none());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn i8_sidecar_round_trip_preserves_direction() {
+        // 3 rows x 4 dims with varied magnitudes per column.
+        let dim = 4;
+        let values: Vec<f32> = vec![
+            0.5, -1.0, 0.25, 2.0, // row 0
+            -0.125, 0.75, 1.5, -0.5, // row 1
+            0.0, 0.0, 0.0, 0.0, // row 2 (zero row: benign)
+        ];
+        let path = std::env::temp_dir().join(format!(
+            "semble-i8-test-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        save_embeddings_i8(&path, &values, values.len(), dim).expect("save i8");
+        let i8_bytes = fs::read(i8_sidecar_path(&path)).expect("read i8");
+        let scales_raw = fs::read(i8_scale_path(&path)).expect("read scale");
+        assert_eq!(i8_bytes.len(), values.len());
+        let scales: Vec<f32> = scales_raw
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        assert_eq!(scales.len(), dim);
+        // Dequantize and check cosine similarity vs the originals.
+        for row in 0..3 {
+            let orig_norm: f32 = values[row * dim..(row + 1) * dim].iter().map(|v| v * v).sum::<f32>().sqrt();
+            if orig_norm == 0.0 {
+                continue; // zero row has no direction to compare
+            }
+            let mut dot = 0.0;
+            let mut na = 0.0;
+            let mut nb = 0.0;
+            for d in 0..dim {
+                let orig = values[row * dim + d];
+                let deq = i8_bytes[row * dim + d] as i8 as f32 * scales[d];
+                dot += orig * deq;
+                na += orig * orig;
+                nb += deq * deq;
+            }
+            let cos = dot / (na.sqrt() * nb.sqrt());
+            assert!(cos > 0.999, "row {row} cosine {cos}");
+        }
+        let _ = fs::remove_file(i8_sidecar_path(&path));
+        let _ = fs::remove_file(i8_scale_path(&path));
         let _ = fs::remove_file(path);
     }
 
@@ -697,5 +849,78 @@ mod tests {
         assert_eq!(base, "git:https://example.com/r.git@HEAD");
         assert_eq!(branched, "git:https://example.com/r.git@dev");
         assert_ne!(base, branched);
+    }
+
+    /// Seeds one cache entry: payload bin + meta + sidecars.
+    fn seed_entry(cache_dir: &Path, hash: &str, root: &str) -> PathBuf {
+        let bin = cache_dir.join(format!("index-{hash}.bin"));
+        fs::write(&bin, b"payload").expect("write payload");
+        fs::write(
+            bin.with_extension("meta.json"),
+            serde_json::json!({ "root": root }).to_string(),
+        )
+        .expect("write meta");
+        fs::write(bin.with_extension("embeddings.f32le"), b"emb").expect("write emb");
+        fs::write(
+            cache_dir.join(format!("index-{hash}.bm25.bin")),
+            b"bm25",
+        )
+        .expect("write bm25");
+        bin
+    }
+
+    #[test]
+    fn superseded_same_root_entry_is_pruned_newest_kept() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = dir.path();
+        // Root must exist (orphan check runs first); a nested temp dir works.
+        let repo_root = cache.join("repo");
+        fs::create_dir_all(&repo_root).expect("mkdir repo");
+        let root_str = repo_root.to_string_lossy().to_string();
+        let old = seed_entry(cache, "aaaaaaaaaaaaaaaa", &root_str);
+        let new = seed_entry(cache, "bbbbbbbbbbbbbbbb", &root_str);
+        // Ensure distinct mtimes (same-second writes would tie).
+        let new_time = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
+        let f = fs::File::options().write(true).open(&new).expect("open");
+        f.set_modified(new_time).expect("set mtime");
+        drop(f);
+
+        let removed = cleanup_orphans(cache);
+        assert_eq!(removed, 1, "superseded entry removed");
+        assert!(!old.exists(), "old payload pruned");
+        assert!(!old.with_extension("embeddings.f32le").exists());
+        assert!(!cache.join("index-aaaaaaaaaaaaaaaa.bm25.bin").exists());
+        assert!(!old.with_extension("meta.json").exists());
+        assert!(new.exists(), "newest payload kept");
+        assert!(new.with_extension("embeddings.f32le").exists());
+    }
+
+    #[test]
+    fn single_entry_root_is_untouched() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = dir.path();
+        let repo_root = cache.join("repo");
+        fs::create_dir_all(&repo_root).expect("mkdir repo");
+        let only = seed_entry(cache, "cccccccccccccccc", &repo_root.to_string_lossy());
+        let removed = cleanup_orphans(cache);
+        assert_eq!(removed, 0);
+        assert!(only.exists());
+    }
+
+    #[test]
+    fn bm25_sidecar_is_not_treated_as_standalone_candidate() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = dir.path();
+        let repo_root = cache.join("repo");
+        fs::create_dir_all(&repo_root).expect("mkdir repo");
+        let bin = seed_entry(cache, "dddddddddddddddd", &repo_root.to_string_lossy());
+        // A stray bm25 sidecar whose payload was already deleted: the sweep
+        // must not treat it as an orphan payload candidate (no meta), and
+        // must not panic. It lingers only until its payload's cleanup runs;
+        // here the payload exists so nothing is removed.
+        let before = cleanup_orphans(cache);
+        assert_eq!(before, 0);
+        assert!(bin.exists());
+        assert!(cache.join("index-dddddddddddddddd.bm25.bin").exists());
     }
 }

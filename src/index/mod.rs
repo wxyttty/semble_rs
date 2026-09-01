@@ -241,7 +241,7 @@ impl SembleIndex {
                 // Unit-norm sidecar: mmapped above 64MB (page cache serves
                 // repeat queries without materializing the matrix), read into
                 // memory below (mmap fault overhead loses on small files).
-                SemanticIndex::from_mmap_or_read(&emb_path, count, dim).ok()?
+                SemanticIndex::from_mmap_quantized_or_f32(&emb_path, count, dim).ok()?
             } else {
                 SemanticIndex::from_flat(Vec::new(), 0).ok()?
             };
@@ -329,6 +329,16 @@ impl SembleIndex {
                     )
                     .is_ok()
                     {
+                        // Quantized copy alongside f32 (opt-in read path); f32
+                        // stays authoritative, so a failed i8 write is benign.
+                        if std::env::var_os("SEMBLE_QUANT").is_none_or(|v| v != "off") {
+                            let _ = cache::save_embeddings_i8(
+                                &cache::embeddings_sidecar_path(&cache_path),
+                                &flat,
+                                count,
+                                dim,
+                            );
+                        }
                         cache::write_meta(&cache_path, &path.display().to_string());
                         let payload = cache::CachedIndex {
                             version: cache::CACHE_VERSION,
