@@ -52,7 +52,7 @@ chunk 天然含大量符号（Use/Routes/Run/New...），注入对它们**批量
 那退回到 `is_symbol_query` 的已有 3× definition boost 路径，
 与本方案"自然语言问法也生效"的初衷冲突，无增量价值。
 
-## Acceptance criteria（未达成）
+## Acceptance criteria
 
 - 原计划：regression121 不劣化 + "where is resolve_chunk implemented"
   的定义 chunk 进 top-3。后者达成（1.0000 排 top-1，注入前在 top-5 外），

@@ -41,7 +41,7 @@ density 低了 alpha 就小，boost 更温和。Phase 0 扫描 alpha
 0.3/0.5/0.8 全无影响，说明不是 alpha 大小问题，是信号本身在
 本项目的检索 scope 下不可用。
 
-## Acceptance criteria（未达成）
+## Acceptance criteria
 
 原计划：总体 ndcg5 不低于基线，且 architecture/semantic 类任一 +1pt
 以上 → 进入 Phase 1。实际：
@@ -72,7 +72,7 @@ density 低了 alpha 就小，boost 更温和。Phase 0 扫描 alpha
 - Phase 0 工具（pagerank_phase0.rs）已删除，无残留。note 留作
   "测过的败例"，防止"结构中心度信号"假设在未来同类工具上重犯。
 
-## Testing（Phase 0 实测数据）
+## Testing
 
 - `examples/pagerank_phase0.rs` 对各 repo 生成的 pct 表：
   全部 6 仓库 99-534 文件（用各自完整根时），但用 reg121 窄化
