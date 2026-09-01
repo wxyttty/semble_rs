@@ -124,6 +124,129 @@ pub(crate) fn f32_vec_from_le_bytes(bytes: Vec<u8>, count: usize) -> Vec<f32> {
         .collect()
 }
 
+/// Row-sharded parallel GEMV over a normalized embedding matrix.
+///
+/// ndarray's `Array2::dot(ArrayView1)` lowers to level-2 BLAS, which is
+/// single-threaded on macOS Accelerate (only level-3 GEMM is multi-threaded).
+/// On a 241k-row × 256-dim mmap matrix this caps throughput at single-core
+/// memory bandwidth. Sharding rows into contiguous slices and running one
+/// `dot` per rayon worker restores scaling; each row's inner product is
+/// computed independently, so the result is bit-identical to a single-threaded
+/// dot (the select/sort downstream is unaffected, preserving the existing
+/// deterministic idx-tiebreak). Below the threshold the single-threaded
+/// `dot` is cheaper than the spawn/schedule overhead.
+fn parallel_sgemv(matrix: &ndarray::ArrayView2<'_, f32>, vector: &ndarray::ArrayView1<'_, f32>) -> ndarray::Array1<f32> {
+    const SERIAL_THRESHOLD: usize = 4096;
+    let n = matrix.nrows();
+    if n == 0 {
+        return ndarray::Array1::zeros(0);
+    }
+    let threads = rayon::current_num_threads().max(1);
+    if n <= SERIAL_THRESHOLD || threads == 1 {
+        return matrix.dot(vector);
+    }
+    let chunk_size = n.div_ceil(threads);
+    let mut scores = vec![0.0_f32; n];
+    scores
+        .par_chunks_mut(chunk_size)
+        .enumerate()
+        .for_each(|(t, out)| {
+            let start = t * chunk_size;
+            let end = (start + out.len()).min(n);
+            let slice = matrix.slice(ndarray::s![start..end, ..]);
+            let local: ndarray::Array1<f32> = slice.dot(vector);
+            debug_assert_eq!(local.len(), out.len());
+            out.copy_from_slice(local.as_slice().expect("sgemv output contiguous"));
+        });
+    ndarray::Array1::from_vec(scores)
+}
+
+/// Embedding input prep: reduce whitespace token waste before the chunk is
+/// encoded, without touching the display `Chunk::content`.
+///
+/// The static model budgets a fixed token window per chunk; leading indentation
+/// and blank-line runs consume that window without carrying semantic signal.
+/// Normalizes indent to 1 space per level, strips trailing whitespace, and
+/// collapses 3+ consecutive blank lines to one. Doc-ish languages are left
+/// alone: their whitespace is semantic (paragraph breaks) and comment-like
+/// density is not the noise this targets.
+///
+/// `SEMBLE_EMBED_MINIFY=off` disables it for rollback parity (default: on).
+pub fn minify_whitespace(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut blank_run = 0usize;
+    for line in source.lines() {
+        let leading = line
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .fold(0usize, |acc, c| acc + if c == '\t' { 2 } else { 1 });
+        let rest = line.trim_start();
+        if rest.is_empty() {
+            if blank_run == 0 {
+                out.push('\n');
+            }
+            blank_run += 1;
+            continue;
+        }
+        blank_run = 0;
+        let indent_level = leading.div_ceil(2);
+        for _ in 0..indent_level {
+            out.push(' ');
+        }
+        out.push_str(rest.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// Build the text actually fed to the encoder for a chunk.
+///
+/// Applies [`minify_whitespace`] (gated by `SEMBLE_EMBED_MINIFY`), then, when
+/// `header` is set, prepends a one-line identity header (`rel_path | scope |`
+/// `declared symbol`) so the model sees the chunk's structural role even when
+/// the body is short. The display `Chunk::content` is never modified.
+pub fn embedding_input(content: &str, header: Option<&str>) -> String {
+    let minified = if std::env::var_os("SEMBLE_EMBED_MINIFY").is_none_or(|v| v != "off") {
+        minify_whitespace(content)
+    } else {
+        content.to_string()
+    };
+    match header {
+        Some(h) if !minified.is_empty() => format!("{h}\n{minified}"),
+        Some(h) => h.to_string(),
+        None => minified,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{embedding_input, minify_whitespace, parallel_sgemv};
+    use ndarray::{Array1, Array2};
+
+    #[test]
+    fn minify_compacts_indent_and_blank_runs() {
+        let src = "fn a() {\n\n\n\n    let x = 1;\n    \n}\n";
+        let out = minify_whitespace(src);
+        // 4 blank lines collapse to 1; 4-space indent -> 2 spaces.
+        assert!(out.contains("fn a() {\n"));
+        assert!(out.contains("  let x = 1;\n"));
+        // No run of 3+ blank lines remains.
+        assert!(!out.contains("\n\n\n"));
+    }
+
+    #[test]
+    fn embedding_input_prepends_header_and_minifies() {
+        // 2-column indent collapses to 1 space (minify halves leading cols).
+        let out = embedding_input("fn b() {\n\n  let y = 2;\n}\n", Some("// src/x.rs | defines: b"));
+        assert_eq!(out, "// src/x.rs | defines: b\nfn b() {\n\n let y = 2;\n}\n");
+    }
+
+    #[test]
+    fn embedding_input_no_header_leaves_content() {
+        let out = embedding_input("fn c() {}\n", None);
+        assert_eq!(out, "fn c() {}\n");
+    }
+}
 impl SemanticIndex {
     pub fn new(mut embeddings: Array2<f32>) -> Self {
         // Large repos carry 200k+ rows; the normalize pass is embarrassingly
@@ -277,7 +400,17 @@ impl SemanticIndex {
             dists.truncate(k);
             dists
         } else {
-            let similarities = embeddings.dot(&query_norm);
+            // Row-sharded parallel GEMV: ndarray's level-2 dot on Accelerate
+            // is single-threaded (only level-3 / GEMM gets multi-thread), so
+            // a large mmap/Owned matrix pays ~50-80 GB/s single-core
+            // bandwidth. Sharding rows across rayon workers restores scaling;
+            // each row's dot is independent, so output is bit-identical to a
+            // single-threaded dot (no cross-row reduction).
+            let similarities = if std::env::var_os("SEMBLE_SGEMV").is_none_or(|v| v != "serial") {
+                parallel_sgemv(&embeddings, &query_norm.view())
+            } else {
+                embeddings.dot(&query_norm)
+            };
             let mut dists: Vec<(usize, f32)> = similarities
                 .iter()
                 .enumerate()
@@ -305,3 +438,69 @@ impl SemanticIndex {
         }
     }
 }
+
+#[cfg(test)]
+mod sgemv_tests {
+    use super::parallel_sgemv;
+    use ndarray::{Array1, Array2};
+
+    #[test]
+    fn parallel_sgemv_matches_serial_on_large_matrix() {
+        // Deterministic pseudo-random 10000x64 matrix (over the serial
+        // threshold so the sharded path fires) and a dense vector.
+        let mut state: u64 = 0x9E3779B97F4A7C15;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as f32 / u32::MAX as f32
+        };
+        let rows = 10_000;
+        let dim = 64;
+        let data: Vec<f32> = (0..rows * dim).map(|_| next()).collect();
+        let mat = Array2::from_shape_vec((rows, dim), data).unwrap();
+        let vec_data: Vec<f32> = (0..dim).map(|_| next()).collect();
+        let vec = Array1::from_vec(vec_data);
+
+        let serial = mat.dot(&vec.view());
+        let parallel = parallel_sgemv(&mat.view(), &vec.view());
+
+        // Bit-identical (no cross-row reduction): every element matches.
+        assert_eq!(serial.len(), parallel.len());
+        for (s, p) in serial.iter().zip(parallel.iter()) {
+            assert_eq!(*s, *p, "parallel sgemv diverged from serial dot");
+        }
+    }
+
+    #[test]
+    fn parallel_sgemv_falls_back_to_serial_below_threshold() {
+        // 100 x 16: well under the 4096 threshold, must use single-thread
+        // dot and still be exact.
+        let mat = Array2::from_shape_vec(
+            (100, 16),
+            (0..1600).map(|i| (i % 257) as f32 / 257.0).collect(),
+        )
+        .unwrap();
+        let vec = Array1::from_vec((0..16).map(|i| (i as f32) / 16.0).collect());
+        let serial = mat.dot(&vec.view());
+        let parallel = parallel_sgemv(&mat.view(), &vec.view());
+        assert_eq!(serial, parallel);
+    }
+
+    #[test]
+    fn query_selector_path_unaffected() {
+        // The selector branch (per-row loop) must be untouched by the GEMV
+        // sharding; a smoke test that the public query API still works on a
+        // small index.
+        let dim = 8;
+        let data: Vec<f32> = (0..50 * dim).map(|i| ((i % 13) as f32) / 13.0).collect();
+        let mat = Array2::from_shape_vec((50, dim), data).unwrap();
+        let text = "x";
+        let _ = text;
+        let semantic = crate::encoder::SemanticIndex::new(mat);
+        let q = Array1::from_vec(vec![0.1_f32; dim]);
+        let res = semantic.query(&q, 5, Some(&[0, 1, 2]));
+        assert_eq!(res.len(), 3);
+    }
+}
+

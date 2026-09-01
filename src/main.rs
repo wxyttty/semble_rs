@@ -15,7 +15,7 @@ use semble::stats::format_savings_report;
 use semble::telemetry::record_search;
 use semble::tree::{render as render_tree, TreeOptions};
 use semble::types::SearchResult;
-use semble::utils::{format_results, is_git_url, resolve_chunk};
+use semble::utils::{file_chunk_ranges, format_results, is_git_url, resolve_chunk_detailed};
 
 #[derive(Parser)]
 #[command(
@@ -109,6 +109,10 @@ enum Commands {
         /// Outline output: one signature line per chunk (smallest token footprint)
         #[arg(long)]
         outline: bool,
+        /// Surrounding source lines to show above/below each result chunk
+        /// (0 disables; read from disk on demand, never stored in the index)
+        #[arg(long = "context-lines", default_value_t = 0)]
+        context_lines: usize,
         /// Group results by directory + cap match lines at 3 per chunk
         #[arg(long)]
         group: bool,
@@ -284,6 +288,10 @@ enum Commands {
         /// Embedding model (HF repo id or local path).
         #[arg(long)]
         model: Option<String>,
+        /// Default repository root for tools that omit `repo`; defaults to the
+        /// process working directory. Used as the implicit-root fallback.
+        #[arg(long)]
+        path: Option<String>,
     },
 }
 
@@ -320,7 +328,8 @@ fn main() {
             include_text_files,
             content,
         } => {
-            let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), None);
+            let index =
+                build_index_scoped(&path, resolve_scope(&content, include_text_files), None);
             let opts = TreeOptions {
                 dirs_only,
                 max_depth,
@@ -415,10 +424,13 @@ fn main() {
             include_text_files,
             content,
             model,
+            path,
         } => {
-            if let Err(error) =
-                semble::mcp::serve_stdio(model, resolve_scope(&content, include_text_files))
-            {
+            if let Err(error) = semble::mcp::serve_stdio(
+                model,
+                resolve_scope(&content, include_text_files),
+                path.map(std::path::PathBuf::from),
+            ) {
                 eprintln!("MCP server error: {error:#}");
                 process::exit(1);
             }
@@ -579,7 +591,11 @@ fn main() {
             json,
             model,
         } => {
-            let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), model.as_deref());
+            let index = build_index_scoped(
+                &path,
+                resolve_scope(&content, include_text_files),
+                model.as_deref(),
+            );
             let results = index.search(task.as_str(), top_k, None, None, None);
             let report = build_plan(&task, &path, top_k, &results);
 
@@ -617,7 +633,10 @@ fn main() {
                         "references" => "references",
                         _ => "defines",
                     };
-                    println!("{}:{}-{} [{}] {}", c.file_path, c.start_line, c.end_line, rel, symbol);
+                    println!(
+                        "{}:{}-{} [{}] {}",
+                        c.file_path, c.start_line, c.end_line, rel, symbol
+                    );
                 }
                 if results.is_empty() {
                     println!("No matches for {symbol:?} ({relation}).");
@@ -645,8 +664,7 @@ fn main() {
             top_k,
             content,
         } => {
-            let index =
-                build_index_scoped(&path, resolve_scope(&content, false), None);
+            let index = build_index_scoped(&path, resolve_scope(&content, false), None);
             let input = std::fs::read_to_string(&queries).unwrap_or_else(|e| {
                 eprintln!("read queries: {e}");
                 process::exit(1);
@@ -669,10 +687,7 @@ fn main() {
                     continue;
                 }
                 let results = index.search(text, top_k, None, None, None);
-                let docs: Vec<&str> = results
-                    .iter()
-                    .map(|r| r.chunk.file_path.as_str())
-                    .collect();
+                let docs: Vec<&str> = results.iter().map(|r| r.chunk.file_path.as_str()).collect();
                 let qid = v.get("qid").and_then(|x| x.as_str()).unwrap_or("");
                 let scored: Vec<_> = results
                     .iter()
@@ -688,7 +703,10 @@ fn main() {
             if std::env::var_os("SEMBLE_RS_TIMING").is_some()
                 || std::env::var_os("SEMBLE_MEM_REPORT").is_some()
             {
-                eprintln!("[semble_rs mem] bench_done peak={:.0}MB", semble::peak_rss_mb());
+                eprintln!(
+                    "[semble_rs mem] bench_done peak={:.0}MB",
+                    semble::peak_rss_mb()
+                );
             }
         }
         Commands::Search {
@@ -703,10 +721,15 @@ fn main() {
             compact,
             strip,
             outline,
+            context_lines,
             group,
             model,
         } => {
-            let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), model.as_deref());
+            let index = build_index_scoped(
+                &path,
+                resolve_scope(&content, include_text_files),
+                model.as_deref(),
+            );
 
             let started = Instant::now();
             let results = semble::search::fit_results_to_line_budget(
@@ -722,12 +745,33 @@ fn main() {
                 &results,
             );
             let results = project_results(&results, detail.as_deref().unwrap_or("full"));
+            // Optional surrounding-source context: read on demand from disk,
+            // never indexed. Keyed by chunk location for the render helpers.
+            let context_map = if context_lines > 0 {
+                let mut m = std::collections::HashMap::new();
+                for r in &results {
+                    if let Some(text) = index.read_snippet_context(
+                        &r.chunk.file_path,
+                        r.chunk.start_line,
+                        r.chunk.end_line,
+                        context_lines,
+                    ) {
+                        m.insert(r.chunk.location(), text);
+                    }
+                }
+                Some(m)
+            } else {
+                None
+            };
             if outline {
                 print_outline(&results);
+                print_context_appendix(&results, context_map.as_ref());
             } else if group {
                 print_grouped(&results);
+                print_context_appendix(&results, context_map.as_ref());
             } else if compact {
                 print_compact(&results);
+                print_context_appendix(&results, context_map.as_ref());
             } else if json && strip {
                 print_json_stripped(&results);
             } else if json {
@@ -739,6 +783,7 @@ fn main() {
                     "{}",
                     format_results(&format!("Search results for: {query:?}"), &results)
                 );
+                print_context_appendix(&results, context_map.as_ref());
             }
         }
         Commands::FindRelated {
@@ -751,12 +796,30 @@ fn main() {
             json,
             model,
         } => {
-            let index = build_index_scoped(&path, resolve_scope(&content, include_text_files), model.as_deref());
+            let index = build_index_scoped(
+                &path,
+                resolve_scope(&content, include_text_files),
+                model.as_deref(),
+            );
 
-            let chunk = match resolve_chunk(index.chunks(), &file_path, line) {
-                Some(c) => c.clone(),
+            let (chunk, exact) = match resolve_chunk_detailed(index.chunks(), &file_path, line) {
+                Some(resolution) => (resolution.chunk.clone(), resolution.exact),
                 None => {
-                    eprintln!("No chunk found at {file_path}:{line}.");
+                    let ranges = file_chunk_ranges(index.chunks(), &file_path);
+                    if ranges.is_empty() {
+                        eprintln!(
+                            "No indexed chunks found for {file_path}. It may not be part of the index; try `search` instead."
+                        );
+                    } else {
+                        let list = ranges
+                            .iter()
+                            .map(|(s, e)| format!("{s}-{e}"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        eprintln!(
+                            "No chunk at {file_path}:{line}. Indexed line ranges in this file: {list}. Try a line inside a range, or use search."
+                        );
+                    }
                     process::exit(1);
                 }
             };
@@ -767,15 +830,21 @@ fn main() {
             } else if results.is_empty() {
                 println!("No related chunks found for {file_path}:{line}.");
             } else {
+                let mut header = format!("Chunks related to {file_path}:{line}");
+                if !exact {
+                    header.push_str(&format!(
+                        "\n(No exact chunk at line {line}; using nearest chunk: {})",
+                        chunk.location()
+                    ));
+                }
                 println!(
                     "{}",
-                    format_results(&format!("Chunks related to {file_path}:{line}"), &results)
+                    format_results(&header, &results)
                 );
             }
         }
     }
 }
-
 
 /// Progressive output projection (ported from code-deep's explore projection):
 /// cap per-snippet lines and total characters so agents never receive
@@ -896,6 +965,28 @@ fn print_grouped(results: &[SearchResult]) {
             if total > MAX_MATCH_LINES {
                 println!("{indent}  ... (+{})", total - MAX_MATCH_LINES);
             }
+        }
+    }
+}
+
+/// Append per-result surrounding-source context (from `--context-lines`).
+/// Renders each chunk's expanded context in the `...`-marked form after the
+/// compact/outline/grouped body, keyed so agents can read multi-line control
+/// flow without a follow-up `read`.
+fn print_context_appendix(
+    results: &[SearchResult],
+    context_map: Option<&std::collections::HashMap<String, String>>,
+) {
+    let Some(context_map) = context_map else { return };
+    if context_map.is_empty() {
+        return;
+    }
+    println!();
+    for r in results {
+        if let Some(text) = context_map.get(&r.chunk.location()) {
+            println!("--- context for {} ---", r.chunk.location());
+            println!("{}", text.trim_end());
+            println!();
         }
     }
 }
@@ -1036,7 +1127,10 @@ fn print_json(results: &[SearchResult]) {
     );
 }
 
-fn resolve_scope(content: &Option<String>, include_text_files: bool) -> semble::file_walker::ContentScope {
+fn resolve_scope(
+    content: &Option<String>,
+    include_text_files: bool,
+) -> semble::file_walker::ContentScope {
     // Explicit --content wins; the legacy boolean keeps its old meaning.
     // Default is All: docs/config files enter the index at NON_CODE_PENALTY,
     // so code queries stay code-biased while artifact-intent queries
@@ -1053,11 +1147,20 @@ fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> Sem
     build_index_scoped(path, resolve_scope(&None, include_text_files), model)
 }
 
-fn build_index_scoped(path: &str, scope: semble::file_walker::ContentScope, model: Option<&str>) -> SembleIndex {
-    // Fail fast on bad roots before the encoder/model is paid for.
-    if let Err(message) = semble::utils::validate_root(std::path::Path::new(path)) {
-        eprintln!("error: {message}");
-        process::exit(2);
+fn build_index_scoped(
+    path: &str,
+    scope: semble::file_walker::ContentScope,
+    model: Option<&str>,
+) -> SembleIndex {
+    // Fail fast on bad roots before the encoder/model is paid for. Git URLs
+    // resolve to a clone later (from_git), so the filesystem checks here do
+    // not apply to them - validating them as local paths made from_git
+    // unreachable from the CLI.
+    if !semble::utils::is_git_url(path) {
+        if let Err(message) = semble::utils::validate_root(std::path::Path::new(path)) {
+            eprintln!("error: {message}");
+            process::exit(2);
+        }
     }
     let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
     let started = std::time::Instant::now();

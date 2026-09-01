@@ -307,6 +307,26 @@ so repeated searches over the same repository skip indexing and model reload.
 
 `digest` is independent of repo size: 3.3 MB CI log → 35 KB in **\~20 ms**.
 
+### Performance regression benchmarks (criterion)
+
+Three benchmark suites cover the build, warm-load, and query paths. They
+are the regression gate for performance-sensitive changes (index/encoder/
+bm25/search); criterion compares against the last saved baseline and flags
+regressions. Numbers are machine-relative (use them to compare before/after
+on your own machine, not as absolute claims):
+
+```bash
+cargo bench                                   # all three suites
+cargo bench --bench bench_search              # one suite only
+cargo bench -- search/topk_sweep              # one group only
+```
+
+| Suite | Covers |
+| --- | --- |
+| `bench_indexing` | cold `from_path` build, streaming BM25, tree-sitter chunking, batch embed |
+| `bench_warm_load` | warm cache hit, incremental refresh (1/10/100 files), touch-noise absorption |
+| `bench_search` | hybrid query latency, top-k 5→50 sweep, digest compression |
+
 ### Token efficiency vs native shell tools
 
 Measured on real projects:

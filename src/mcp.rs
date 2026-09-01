@@ -15,13 +15,16 @@ use serde_json::{json, Value};
 use crate::encoder::StaticEncoder;
 use crate::index::SembleIndex;
 use crate::telemetry::{record_feedback, record_search};
-use crate::utils::{is_git_url, resolve_chunk};
+use crate::utils::{file_chunk_ranges, is_git_url, resolve_chunk_detailed};
 
 struct ServerState {
     indexes: HashMap<String, CacheEntry>,
     /// Recency order for LRU eviction (see evict_lru).
     lru: std::collections::VecDeque<String>,
     model: Option<String>,
+    /// Implicit-root fallback: literal `--path` or the process cwd, captured
+    /// once at startup so a chdir later cannot silently retarget searches.
+    default_root: String,
     content_scope: crate::file_walker::ContentScope,
     /// Encoder staged by the startup prewarm thread; taken by the first index
     /// build so the first tool call does not pay the model-load latency.
@@ -91,7 +94,21 @@ impl RepoStamp {
 }
 
 impl ServerState {
-    fn new(model: Option<String>, content_scope: crate::file_walker::ContentScope) -> Self {
+    fn new(
+        model: Option<String>,
+        content_scope: crate::file_walker::ContentScope,
+        default_path: Option<PathBuf>,
+    ) -> Self {
+        // Implicit-root fallback: literal --path wins, else the process cwd.
+        // Captured once at startup so a later chdir cannot silently retarget
+        // implicit searches; the resolved value is surfaced in every response.
+        let default_root = default_path
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| {
+                std::env::current_dir()
+                    .map(|d| d.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| ".".to_string())
+            });
         // Prewarm mirrors upstream semble's `_load_and_prewarm`: stage the
         // embedding model while the server loop starts, so agents do not pay
         // the load on their first call.
@@ -113,6 +130,7 @@ impl ServerState {
             indexes: HashMap::new(),
             lru: std::collections::VecDeque::new(),
             model,
+            default_root,
             content_scope,
             prewarmed,
             prewarm_done,
@@ -219,28 +237,29 @@ fn tool_definitions() -> Value {
         {
             "name": "search",
             "description": "Search a local repository or HTTPS git repository. ALWAYS write the query in English (even for Chinese codebases/tasks) - the embedding model is English-tuned and Chinese queries measurably rank worse. Preserve exact symbols. Results are one representative chunk per file. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
-            "inputSchema": {"type":"object", "required":["query","repo"], "properties": {
-                "query":{"type":"string"}, "repo":{"type":"string"}, "top_k":{"type":"integer","minimum":1},
+            "inputSchema": {"type":"object", "required":["query"], "properties": {
+                "query":{"type":"string"}, "repo":{"type":"string","description":"optional; omitting it searches the server's default path (--path or cwd)"}, "top_k":{"type":"integer","minimum":1},
                 "content":{"type":"string","enum":["code","docs","all"],"description":"index scope override; default indexes code plus demoted docs/config"},
-                "include_text_files":{"type":"boolean"}
+                "include_text_files":{"type":"boolean"},
+                "context_lines":{"type":"integer","minimum":0,"maximum":200,"description":"surrounding source lines to show above/below each result chunk (0 disables)"}
             }}
         },
         {
             "name": "find_related",
             "description": "Find semantically similar code for a known file and line.",
-            "inputSchema": {"type":"object", "required":["file_path","line","repo"], "properties": {
-                "file_path":{"type":"string"}, "line":{"type":"integer","minimum":1}, "repo":{"type":"string"}, "top_k":{"type":"integer","minimum":1}
+            "inputSchema": {"type":"object", "required":["file_path","line"], "properties": {
+                "file_path":{"type":"string"}, "line":{"type":"integer","minimum":1}, "repo":{"type":"string","description":"optional; omitting it searches the server's default path (--path or cwd)"}, "top_k":{"type":"integer","minimum":1}
             }}
         },
         {
             "name": "deps",
             "description": "Return dependency and symbol information for a file.",
-            "inputSchema": {"type":"object", "required":["file_path","repo"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string"}}}
+            "inputSchema": {"type":"object", "required":["file_path"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"}}}
         },
         {
             "name": "impact",
             "description": "Return files affected by changing a file.",
-            "inputSchema": {"type":"object", "required":["file_path","repo"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string"}}}
+            "inputSchema": {"type":"object", "required":["file_path"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"}}}
         },
         {
             "name": "telemetry_feedback",
@@ -272,7 +291,8 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
             let repo = args
                 .get("repo")
                 .and_then(Value::as_str)
-                .context("repo is required")?;
+                .unwrap_or_else(|| state.default_root.as_str())
+                .to_string();
             let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(5) as usize;
             // Per-call override wins; otherwise the server-wide scope applies.
             let content_scope = match args.get("content").and_then(Value::as_str) {
@@ -289,9 +309,15 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .get("line_budget")
                 .and_then(Value::as_u64)
                 .map(|v| v as usize);
+            let context_lines = args
+                .get("context_lines")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .unwrap_or(0);
             let started = Instant::now();
+            let index = state.index(&repo, content_scope)?;
             let results = crate::search::fit_results_to_line_budget(
-                state.index(repo, content_scope)?.search(
+                index.search(
                     query,
                     top_k.max(1),
                     None,
@@ -301,18 +327,44 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 line_budget.unwrap_or(0),
             );
             let elapsed = started.elapsed().as_millis();
-            let record_id = record_search("mcp", repo, query, top_k, elapsed, &results);
-            let payload = json!({"record_id":record_id,"results":results});
+            let record_id = record_search("mcp", &repo, query, top_k, elapsed, &results);
+            // Optional surrounding-source context, attached only when requested
+            // (skip_serializing_if absent, so no context = response unchanged).
+            let json_results = if context_lines > 0 {
+                let mut items: Vec<serde_json::Value> = Vec::with_capacity(results.len());
+                for r in &results {
+                    let mut v = serde_json::to_value(r).unwrap_or(serde_json::json!(null));
+                    if let Some(ctx) = index.read_snippet_context(
+                        &r.chunk.file_path,
+                        r.chunk.start_line,
+                        r.chunk.end_line,
+                        context_lines,
+                    ) {
+                        if let Some(obj) = v.as_object_mut() {
+                            obj.insert("context".to_string(), serde_json::json!(ctx));
+                        }
+                    }
+                    items.push(v);
+                }
+                serde_json::json!(items)
+            } else {
+                serde_json::to_value(&results).unwrap_or(serde_json::json!([]))
+            };
+            let payload = json!({"record_id":record_id,"results":json_results,"repo_resolved":repo});
             Ok(text_result(payload))
         }
         "navigate" => {
             // Exact symbol resolution over the syntax-tree metadata; no
             // embedding model involved, matches are facts not rankings.
-            let repo = args.get("repo").and_then(Value::as_str).context("repo is required")?;
+            let repo = args
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| state.default_root.as_str())
+                .to_string();
             let symbol = args.get("symbol").and_then(Value::as_str).context("symbol is required")?;
             let relation = args.get("relation").and_then(Value::as_str).unwrap_or("definition");
             let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(20) as usize;
-            let index = state.index(repo, state.content_scope)?;
+            let index = state.index(&repo, state.content_scope)?;
             let results =
                 index.navigate(symbol, relation, top_k.max(1), None);
             Ok(text_result(json!({
@@ -322,14 +374,16 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                     "start_line": r.chunk.start_line,
                     "end_line": r.chunk.end_line,
                     "score": r.score,
-                })).collect::<Vec<_>>()
+                })).collect::<Vec<_>>(),
+                "repo_resolved": repo,
             })))
         }
         "find_related" => {
             let repo = args
                 .get("repo")
                 .and_then(Value::as_str)
-                .context("repo is required")?;
+                .unwrap_or_else(|| state.default_root.as_str())
+                .to_string();
             let file_path = args
                 .get("file_path")
                 .and_then(Value::as_str)
@@ -339,30 +393,47 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .and_then(Value::as_u64)
                 .context("line is required")? as usize;
             let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(5) as usize;
-            let index = state.index(repo, state.content_scope)?;
-            let chunk = resolve_chunk(index.chunks(), file_path, line)
-                .context("no chunk found at file and line")?;
+            let index = state.index(&repo, state.content_scope)?;
+            let Some(resolution) = resolve_chunk_detailed(index.chunks(), file_path, line) else {
+                let ranges = file_chunk_ranges(index.chunks(), file_path);
+                let hint = if ranges.is_empty() {
+                    format!(
+                        "No indexed chunks found for {file_path}. It may not be part of the index; try `search` instead."
+                    )
+                } else {
+                    let list = ranges
+                        .iter()
+                        .map(|(s, e)| format!("{s}-{e}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "No chunk at {file_path}:{line}. Indexed line ranges in this file: {list}. Try a line inside a range, or use search."
+                    )
+                };
+                return Ok(error_response(None, hint));
+            };
             Ok(text_result(
-                json!({"results":index.find_related(chunk, top_k.max(1))}),
+                json!({"results":index.find_related(resolution.chunk, top_k.max(1)), "repo_resolved":repo}),
             ))
         }
         "deps" | "impact" => {
             let repo = args
                 .get("repo")
                 .and_then(Value::as_str)
-                .context("repo is required")?;
+                .unwrap_or_else(|| state.default_root.as_str())
+                .to_string();
             let file_path = args
                 .get("file_path")
                 .and_then(Value::as_str)
                 .context("file_path is required")?;
-            let index = state.index(repo, state.content_scope)?;
+            let index = state.index(&repo, state.content_scope)?;
             if name == "deps" {
                 Ok(text_result(
-                    json!({"file_path":file_path,"deps":index.graph().deps(file_path),"dependents":index.graph().dependents(file_path)}),
+                    json!({"file_path":file_path,"deps":index.graph().deps(file_path),"dependents":index.graph().dependents(file_path),"repo_resolved":repo}),
                 ))
             } else {
                 Ok(text_result(
-                    json!({"file_path":file_path,"affected":index.graph().impact(file_path)}),
+                    json!({"file_path":file_path,"affected":index.graph().impact(file_path),"repo_resolved":repo}),
                 ))
             }
         }
@@ -384,7 +455,11 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
 }
 
 /// Run an MCP JSON-RPC server over stdin/stdout.
-pub fn serve_stdio(model: Option<String>, content_scope: crate::file_walker::ContentScope) -> Result<()> {
+pub fn serve_stdio(
+    model: Option<String>,
+    content_scope: crate::file_walker::ContentScope,
+    default_path: Option<PathBuf>,
+) -> Result<()> {
     // Keep local telemetry from changing the repository root directory mtime
     // after the first index stamp is captured.
     let _ = std::fs::create_dir_all(".semble");
@@ -400,7 +475,7 @@ pub fn serve_stdio(model: Option<String>, content_scope: crate::file_walker::Con
     ));
     let stdin = io::stdin();
     let mut stdout = io::BufWriter::new(io::stdout());
-    let mut state = ServerState::new(model, content_scope);
+    let mut state = ServerState::new(model, content_scope, default_path);
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -429,7 +504,7 @@ pub fn serve_stdio(model: Option<String>, content_scope: crate::file_walker::Con
                     "protocolVersion":"2024-11-05",
                     "capabilities":{"tools":{}},
                     "serverInfo":{"name":"semble_rs","version":env!("CARGO_PKG_VERSION")},
-                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. IMPORTANT - always write the query in English, even when your task or the codebase comments are in Chinese or another language: the semantic embedding model is tuned for English queries, and Chinese queries measurably rank worse (out-of-domain zh->en measured +40-52pt). Preserve exact symbols (identifiers, function names) verbatim. Workflow: call `search` with a focused English query; each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. Prefer `navigate` for exact symbol facts; use search for natural-language or keyword exploration. For complex questions, issue 2-3 searches with different phrasings (feature terms, error terms, config terms) instead of one overloaded query - each response is fast, and the chains are logged so the best phrasing patterns improve future ranking."
+                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. IMPORTANT - always write the query in English, even when your task or the codebase comments are in Chinese or another language: the semantic embedding model is tuned for English queries, and Chinese queries measurably rank worse (out-of-domain zh->en measured +40-52pt). Preserve exact symbols (identifiers, function names) verbatim. Workflow: call `search` with a focused English query; each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. Prefer `navigate` for exact symbol facts; use search for natural-language or keyword exploration. For complex questions, issue 2-3 searches with different phrasings (feature terms, error terms, config terms) instead of one overloaded query - each response is fast, and the chains are logged so the best phrasing patterns improve future ranking. When your session targets one repository, start the server with --path and omit `repo` in tool calls; every response carries `repo_resolved` naming the repository actually searched."
                 }),
             ),
             Some("tools/list") => response(id, json!({"tools":tool_definitions()})),

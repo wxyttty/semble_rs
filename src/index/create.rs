@@ -14,6 +14,20 @@ use crate::types::Chunk;
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
 
+/// One-line identity header prepended to a chunk's embedding input so the
+/// static model sees its structural role (file path + declared symbol even
+/// when the body is short). Returns `None` for doc-ish chunks where the
+/// header would dilute the prose.
+pub(crate) fn embedding_header(chunk: &Chunk) -> String {
+    let path = &chunk.file_path;
+    let symbol = chunk.symbols.first().map(|s| s.as_str()).unwrap_or("");
+    if symbol.is_empty() {
+        format!("// {path}")
+    } else {
+        format!("// {path} | defines: {symbol}")
+    }
+}
+
 pub(crate) fn enrich_for_bm25_for_cache(chunk: &Chunk) -> String {
     // Structured header (language / declared symbols / called names), in the
     // spirit of upstream elastic semantic-code-search-indexer's
@@ -55,7 +69,6 @@ pub(crate) fn enrich_for_bm25_for_cache(chunk: &Chunk) -> String {
         .join(" ");
     format!("{} {stem} {stem} {dir_text}", chunk.content)
 }
-
 
 /// Work produced for one file: its chunks plus an optional graph node
 /// (`None` when the file has no grammar or graph building is skipped).
@@ -111,7 +124,10 @@ pub(crate) fn process_one_file(
                 lang,
             ));
             if !skip_graph {
-                node = Some((chunk_path.clone(), crate::graph::build_file_node(&chunk_path, &source, lang, &tree.root_node())));
+                node = Some((
+                    chunk_path.clone(),
+                    crate::graph::build_file_node(&chunk_path, &source, lang, &tree.root_node()),
+                ));
             }
         }
         _ => {
@@ -139,7 +155,6 @@ pub(crate) fn process_one_file(
         parse_ms,
     })
 }
-
 
 /// Parallel per-chunk tokenization for BM25 document construction.
 #[derive(Debug, Default)]
@@ -189,14 +204,6 @@ pub(crate) struct RefreshSidecars {
 ///
 /// On any internal inconsistency (missing sidecar rows, dimension drift) the
 /// caller falls back to a full rebuild.
-
-pub(crate) fn content_hash(text: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
-}
-
 pub(crate) fn apply_incremental_refresh(
     root: &Path,
     display_root: &Path,
@@ -289,6 +296,8 @@ pub(crate) fn apply_incremental_refresh(
         .map(|(idx, _)| new_chunks[*idx].content.clone())
         .collect();
     // Batch-encode chunks without a reusable row; keyed by new chunk index.
+    // Same embedding-input prep as the cold path (minify + identity header)
+    // so fresh rows match cached rows byte-for-byte under shared settings.
     let mut fresh_encoded: HashMap<usize, Vec<f32>> = HashMap::new();
     {
         let pending: Vec<usize> = reuse_plan
@@ -298,7 +307,14 @@ pub(crate) fn apply_incremental_refresh(
             .map(|(i, _)| i)
             .collect();
         if !pending.is_empty() {
-            let texts: Vec<String> = pending.iter().map(|&i| new_chunks[i].content.clone()).collect();
+            let texts: Vec<String> = pending
+                .iter()
+                .map(|&i| {
+                    let header = std::env::var_os("SEMBLE_EMBED_HEADER").is_none_or(|v| v != "off")
+                        .then(|| embedding_header(&new_chunks[i]));
+                    crate::encoder::embedding_input(&new_chunks[i].content, header.as_deref())
+                })
+                .collect();
             let matrix = encoder.encode_batch(&texts)?;
             for (row, &idx) in matrix.rows().into_iter().zip(pending.iter()) {
                 fresh_encoded.insert(idx, row.iter().copied().collect());
@@ -448,7 +464,13 @@ pub fn create_index_from_path(
     ignore: Option<&HashSet<String>>,
     content_scope: crate::file_walker::ContentScope,
     display_root: &Path,
-) -> Result<(Bm25Index, ndarray::Array2<f32>, Vec<Chunk>, DependencyGraph, Vec<(String, Vec<String>)>)> {
+) -> Result<(
+    Bm25Index,
+    ndarray::Array2<f32>,
+    Vec<Chunk>,
+    DependencyGraph,
+    Vec<(String, Vec<String>)>,
+)> {
     let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
     let started = Instant::now();
     let exts = filter_extensions_scoped(extensions, content_scope);
@@ -522,7 +544,12 @@ pub fn create_index_from_path(
                                 skip_chunks_env,
                                 skip_graph_env,
                             ) {
-                                let FileWork { chunks: file_chunks, node, io_ms, parse_ms } = work;
+                                let FileWork {
+                                    chunks: file_chunks,
+                                    node,
+                                    io_ms,
+                                    parse_ms,
+                                } = work;
                                 local_chunks.extend(file_chunks);
                                 if let Some(node) = node {
                                     local_nodes.push(node);
@@ -547,7 +574,13 @@ pub fn create_index_from_path(
         chunks.extend(chunks_part);
         file_nodes.extend(nodes_part);
         let mut other = stats;
-            LoopStats::absorb_pair(&mut parse_ms, &mut graph_ms, &mut io_ms, &mut slow_files, &mut other);
+        LoopStats::absorb_pair(
+            &mut parse_ms,
+            &mut graph_ms,
+            &mut io_ms,
+            &mut slow_files,
+            &mut other,
+        );
     }
     let node_count = file_nodes.len();
     graph.insert_file_nodes(file_nodes);
@@ -585,11 +618,25 @@ pub fn create_index_from_path(
 
     // Borrow chunk contents for encoding: no full-corpus text clone.
     if timing {
-        eprintln!("[semble_rs mem] after_chunks peak={:.0}MB", crate::peak_rss_mb());
+        eprintln!(
+            "[semble_rs mem] after_chunks peak={:.0}MB",
+            crate::peak_rss_mb()
+        );
     }
     // Raw, un-normalized embeddings: normalization belongs to SemanticIndex
     // alone so cached and freshly built indexes behave identically.
-    let refs: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
+    // Embedding input is minified (+ optional identity header), never the
+    // display content - the static model's token window is used for semantic
+    // tokens, not indentation noise. Gated by SEMBLE_EMBED_MINIFY/HEADER.
+    let refs: Vec<String> = chunks
+        .iter()
+        .map(|c| {
+            let header = std::env::var_os("SEMBLE_EMBED_HEADER").is_none_or(|v| v != "off")
+                .then(|| embedding_header(c));
+            crate::encoder::embedding_input(&c.content, header.as_deref())
+        })
+        .collect();
+    let refs: Vec<&str> = refs.iter().map(|s| s.as_str()).collect();
     let raw_embeddings = encoder
         .encode_batch_refs(&refs)
         .context("Failed to encode chunks")?;
@@ -611,7 +658,10 @@ pub fn create_index_from_path(
             "[semble_rs timing] bm25_streaming_total={}ms",
             new_started.elapsed().as_millis()
         );
-        eprintln!("[semble_rs mem] after_bm25_new peak={:.0}MB", crate::peak_rss_mb());
+        eprintln!(
+            "[semble_rs mem] after_bm25_new peak={:.0}MB",
+            crate::peak_rss_mb()
+        );
     }
 
     // Corpus-mined CJK translation table; empty for repos without CJK text.

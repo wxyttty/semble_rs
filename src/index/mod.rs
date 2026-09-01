@@ -3,7 +3,6 @@ pub mod create;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
@@ -61,7 +60,10 @@ impl SembleIndex {
         let t_cleanup = Instant::now();
         let _ = crate::index::cache::cleanup_orphans_lazy();
         if timing {
-            eprintln!("[semble_rs timing] orphan_sweep={}ms", t_cleanup.elapsed().as_millis());
+            eprintln!(
+                "[semble_rs timing] orphan_sweep={}ms",
+                t_cleanup.elapsed().as_millis()
+            );
         }
         let path = path.as_ref();
         if !path.exists() {
@@ -82,7 +84,8 @@ impl SembleIndex {
             );
         }
 
-        let cache_path = cache::cache_path(&path, encoder.model_id(), content_scope_tag(content_scope));
+        let cache_path =
+            cache::cache_path(&path, encoder.model_id(), content_scope_tag(content_scope));
         let stamp_started = Instant::now();
         let stamp = cache::source_stamp(&path, extensions, ignore, content_scope);
         if timing {
@@ -99,7 +102,10 @@ impl SembleIndex {
             let first_load_started = Instant::now();
             first_load = cache::load(&cache_path);
             if timing {
-                eprintln!("[semble_rs timing] cache_load_1={}ms", first_load_started.elapsed().as_millis());
+                eprintln!(
+                    "[semble_rs timing] cache_load_1={}ms",
+                    first_load_started.elapsed().as_millis()
+                );
             }
         }
 
@@ -113,9 +119,7 @@ impl SembleIndex {
                 eprintln!(
                     "[semble_rs timing] cache_present={} stamps_differ={}",
                     first_load.is_some(),
-                    first_load
-                        .as_ref()
-                        .is_some_and(|p| p.files != *new_stamp)
+                    first_load.as_ref().is_some_and(|p| p.files != *new_stamp)
                 );
             }
             let stale = first_load.take().filter(|payload| {
@@ -126,29 +130,62 @@ impl SembleIndex {
             });
             if let Some(mut stale_payload) = stale {
                 let refresh_started = Instant::now();
-                let diff = create::diff_file_stamps(&stale_payload.files, new_stamp);
-                match create::apply_incremental_refresh(
-                    &path,
-                    &path,
-                    &cache_path,
-                    &mut stale_payload,
-                    new_stamp,
-                    &diff,
-                    &encoder,
-                    timing,
-                ) {
-                    Ok(sidecars) => {
-                        let _ = cache::save_embeddings_raw_flat(
-                            &cache::embeddings_sidecar_path(&cache_path),
-                            &sidecars.flat_embeddings,
+                let mut diff = create::diff_file_stamps(&stale_payload.files, new_stamp);
+                // Metadata-dirty files get one content check before any
+                // re-parse work: a checkout/rsync touches every mtime while
+                // leaving bytes identical, which used to downgrade a
+                // no-op refresh into a full re-encode. Legacy stamps without
+                // a stored hash get backfilled here (they stay dirty for
+                // this round only).
+                let backfill =
+                    cache::verify_dirty_by_content(&path, &stale_payload.files, &mut diff);
+                for (rel, hash) in &backfill {
+                    if let Some(stamp) = stale_payload
+                        .files
+                        .iter_mut()
+                        .find(|s| &s.relative_path == rel)
+                    {
+                        stamp.content_hash = Some(*hash);
+                    }
+                }
+                let verified_changes = diff.removed.len() + diff.modified.len() + diff.added.len();
+                if verified_changes == 0 {
+                    if timing {
+                        eprintln!(
+                            "[semble_rs timing] content_verify_absorbed_all_mtime_noise={}ms files={}",
+                            refresh_started.elapsed().as_millis(),
+                            backfill.len()
                         );
-                        cache::save(&cache_path, &stale_payload);
-                        // Keep the freshly patched payload in memory: the warm
-                        // path below would otherwise re-read what was just
-                        // written.
-                        refreshed = Some(stale_payload);
-                        if timing {
-                            eprintln!(
+                    }
+                    // Stamps still differ from the old payload's (mtimes
+                    // changed) - persist the refreshed stamps so future
+                    // runs don't re-verify the same noise.
+                    stale_payload.files = new_stamp.clone();
+                    let _ = cache::save(&cache_path, &stale_payload);
+                    refreshed = Some(stale_payload);
+                } else {
+                    match create::apply_incremental_refresh(
+                        &path,
+                        &path,
+                        &cache_path,
+                        &mut stale_payload,
+                        new_stamp,
+                        &diff,
+                        &encoder,
+                        timing,
+                    ) {
+                        Ok(sidecars) => {
+                            let _ = cache::save_embeddings_raw_flat(
+                                &cache::embeddings_sidecar_path(&cache_path),
+                                &sidecars.flat_embeddings,
+                            );
+                            let _ = cache::save(&cache_path, &stale_payload);
+                            // Keep the freshly patched payload in memory: the warm
+                            // path below would otherwise re-read what was just
+                            // written.
+                            refreshed = Some(stale_payload);
+                            if timing {
+                                eprintln!(
                                 "[semble_rs timing] incremental_refresh={}ms removed={} modified={} added={} reused_rows={}",
                                 refresh_started.elapsed().as_millis(),
                                 diff.removed.len(),
@@ -156,10 +193,11 @@ impl SembleIndex {
                                 diff.added.len(),
                                 sidecars.reused_rows,
                             );
+                            }
                         }
-                    }
-                    Err(e) => {
-                        eprintln!("[semble_rs timing] incremental_refresh_err={}", e);
+                        Err(e) => {
+                            eprintln!("[semble_rs timing] incremental_refresh_err={}", e);
+                        }
                     }
                 }
             }
@@ -211,14 +249,26 @@ impl SembleIndex {
             let mut graph = payload.graph;
             graph.rebuild_reverse_index();
             if timing {
-                eprintln!("[semble_rs timing] graph_rebuild={}ms", graph_started.elapsed().as_millis());
+                eprintln!(
+                    "[semble_rs timing] graph_rebuild={}ms",
+                    graph_started.elapsed().as_millis()
+                );
             }
             let expansion = std::mem::take(&mut payload.cjk_expansion);
-            Some((payload.chunks, semantic_index, graph, loaded_bm25, expansion, payload.files.clone()))
+            Some((
+                payload.chunks,
+                semantic_index,
+                graph,
+                loaded_bm25,
+                expansion,
+                payload.files.clone(),
+            ))
         });
 
         let (bm25_index, semantic_index, chunks, graph, cjk_expansion, stamp_files) =
-            if let Some((chunks, semantic_index, graph, loaded_bm25, expansion, stamp_files)) = cached {
+            if let Some((chunks, semantic_index, graph, loaded_bm25, expansion, stamp_files)) =
+                cached
+            {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=1");
                 }
@@ -241,19 +291,27 @@ impl SembleIndex {
                         index
                     }
                 };
-                (bm25_index, semantic_index, chunks, graph, expansion, stamp_files)
+                (
+                    bm25_index,
+                    semantic_index,
+                    chunks,
+                    graph,
+                    expansion,
+                    stamp_files,
+                )
             } else {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=0");
                 }
-                let (bm25_index, raw_embeddings, chunks, graph, mined_cjk) = create_index_from_path(
-                    &path,
-                    &encoder,
-                    extensions,
-                    ignore,
-                    content_scope,
-                    &path,
-                )?;
+                let (bm25_index, raw_embeddings, chunks, graph, mined_cjk) =
+                    create_index_from_path(
+                        &path,
+                        &encoder,
+                        extensions,
+                        ignore,
+                        content_scope,
+                        &path,
+                    )?;
                 if let Some(files) = stamp.clone() {
                     // Sidecar first: a JSON cache must never point at a
                     // missing or truncated embedding file. Rows are stored
@@ -281,6 +339,7 @@ impl SembleIndex {
                             chunks: chunks.clone(),
                             embedding_count: count,
                             embedding_dim: dim,
+                            embed_input_ver: cache::embed_input_version(),
                             cjk_expansion: mined_cjk.clone(),
                             graph: graph.clone(),
                         };
@@ -288,7 +347,14 @@ impl SembleIndex {
                     }
                 }
                 let semantic_index = SemanticIndex::new(raw_embeddings);
-                (bm25_index, semantic_index, chunks, graph, mined_cjk, stamp.clone().unwrap_or_default())
+                (
+                    bm25_index,
+                    semantic_index,
+                    chunks,
+                    graph,
+                    mined_cjk,
+                    stamp.clone().unwrap_or_default(),
+                )
             };
 
         let post_started = Instant::now();
@@ -336,75 +402,27 @@ impl SembleIndex {
         ignore: Option<&HashSet<String>>,
         content_scope: crate::file_walker::ContentScope,
     ) -> Result<Self> {
-        let tmp_dir = std::env::temp_dir().join(format!("semble-clone-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp_dir)?;
-
-        let mut cmd = Command::new("git");
-        cmd.args(["clone", "--depth", "1"]);
-        if let Some(r) = ref_ {
-            cmd.args(["--branch", r]);
-        }
-        cmd.args(["--", url, &tmp_dir.to_string_lossy()]);
-        cmd.stdin(std::process::Stdio::null());
-        cmd.stdout(std::process::Stdio::null());
-        cmd.stderr(std::process::Stdio::piped());
-
-        let output = cmd.output().map_err(|e| {
-            let _ = std::fs::remove_dir_all(&tmp_dir);
-            anyhow::anyhow!("git is not installed or not on PATH: {e}")
-        })?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let _ = std::fs::remove_dir_all(&tmp_dir);
-            bail!("git clone failed for {url:?}:\n{}", stderr.trim());
-        }
+        // The cache key is the logical source, not the clone path: a
+        // pid-based temp dir would make every process build a fresh cache
+        // entry and git-URL searches would never hit warm loads.
+        let source_key = cache::git_source_key(url, ref_);
+        let clone = cache::clone_dir(&source_key);
+        cache::refresh_shallow_clone(url, ref_, &clone)
+            .map_err(|e| anyhow::anyhow!("git clone/refresh failed for {url:?}: {e}"))?;
+        cache::mark_clone_live(&clone);
 
         let encoder = match encoder {
             Some(e) => e,
             None => StaticEncoder::load(None).context("Failed to load embedding model")?,
         };
 
-        let resolved = tmp_dir.canonicalize().unwrap_or_else(|_| tmp_dir.clone());
-        let result = create_index_from_path(
-            &resolved,
-            &encoder,
-            extensions,
-            ignore,
-            content_scope,
-            &resolved,
-        );
-
-        let (bm25_index, raw_embeddings, chunks, graph, cjk_expansion) = match result {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&tmp_dir);
-                return Err(e);
-            }
-        };
-        let semantic_index = SemanticIndex::new(raw_embeddings);
-
-        let file_sizes = compute_file_sizes(&resolved, &chunks);
-        let (file_mapping, language_mapping) = build_mappings(&chunks);
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        let path_stats = build_path_stats(&chunks);
-
-        Ok(Self {
-            encoder,
-            bm25_index,
-            semantic_index,
-            chunks,
-            root: None,
-            file_stamps: Vec::new(),
-            file_sizes,
-            file_mapping,
-            language_mapping,
-            graph,
-            cjk_expansion,
-            path_stats,
-        })
+        let resolved = clone.canonicalize().unwrap_or_else(|_| clone.clone());
+        // The clone root IS the cache root: the whole from_path warm/
+        // incremental machinery (content-hash dirty check included) applies
+        // unchanged. A re-clone that only bumped mtimes degrades to a
+        // no-op verify; changed files re-encode individually.
+        Self::from_path(&resolved, Some(encoder), extensions, ignore, content_scope)
     }
-
 
     /// Expand a CJK query with Latin code tokens mined from the corpus:
     /// each query bigram that appears in the co-occurrence table contributes
@@ -490,13 +508,34 @@ impl SembleIndex {
         if self.file_stamps.is_empty() {
             anyhow::bail!("no stamps captured at index time; refresh unavailable");
         }
-        let new_stamp =
-            crate::index::cache::source_stamp(&root, None, None, crate::file_walker::ContentScope::Code)
-                .ok_or_else(|| anyhow::anyhow!("failed to capture file stamps"))?;
-        let diff =
-            crate::index::create::diff_file_stamps(&self.file_stamps, &new_stamp);
+        let new_stamp = crate::index::cache::source_stamp(
+            &root,
+            None,
+            None,
+            crate::file_walker::ContentScope::Code,
+        )
+        .ok_or_else(|| anyhow::anyhow!("failed to capture file stamps"))?;
+        let mut diff = crate::index::create::diff_file_stamps(&self.file_stamps, &new_stamp);
+        // Content-verify metadata-dirty files before re-encoding: mtime-only
+        // touches (checkout/touch) absorb here instead of downgrading to a
+        // full refresh. Legacy stamps backfill their hash and stay dirty for
+        // this one round.
+        let backfill =
+            crate::index::cache::verify_dirty_by_content(&root, &self.file_stamps, &mut diff);
+        for (rel, hash) in &backfill {
+            if let Some(stamp) = self
+                .file_stamps
+                .iter_mut()
+                .find(|s| &s.relative_path == rel)
+            {
+                stamp.content_hash = Some(*hash);
+            }
+        }
         let changed = diff.removed.len() + diff.modified.len() + diff.added.len();
         if changed == 0 {
+            // Keep the backfilled/refreshed stamps so the next refresh
+            // compares against current mtimes instead of re-verifying noise.
+            self.file_stamps = new_stamp;
             return Ok(0);
         }
 
@@ -512,6 +551,7 @@ impl SembleIndex {
             chunks: std::mem::take(&mut self.chunks),
             embedding_count: self.semantic_index.rows().len() * dim,
             embedding_dim: dim,
+            embed_input_ver: crate::index::cache::embed_input_version(),
             cjk_expansion: std::mem::take(&mut self.cjk_expansion),
             graph: std::mem::take(&mut self.graph),
         };
@@ -567,6 +607,7 @@ impl SembleIndex {
             chunks: self.chunks.clone(),
             embedding_count: self.semantic_index.rows().len() * dim,
             embedding_dim: dim,
+            embed_input_ver: crate::index::cache::embed_input_version(),
             cjk_expansion: self.cjk_expansion.clone(),
             graph: self.graph.clone(),
         };
@@ -579,7 +620,9 @@ impl SembleIndex {
         // Persist the in-memory BM25 index built during adoption above -
         // rebuilding the token vectors a second time here doubled peak RSS
         // on 200k+-chunk repos.
-        let _ = self.bm25_index.save_binary(&cache::bm25_sidecar_path(&real_path));
+        let _ = self
+            .bm25_index
+            .save_binary(&cache::bm25_sidecar_path(&real_path));
 
         Ok(changed)
     }
@@ -599,8 +642,8 @@ impl SembleIndex {
         let whole_word = |content: &str| -> bool {
             content.match_indices(name).any(|(pos, _)| {
                 let bytes = content.as_bytes();
-                let before_ok = pos == 0
-                    || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
+                let before_ok =
+                    pos == 0 || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
                 let end = pos + name.len();
                 let after_ok = end >= bytes.len()
                     || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
@@ -628,7 +671,12 @@ impl SembleIndex {
         // content) scan only touches chunks that actually contain the token.
         let lexical_candidates: Option<std::collections::HashSet<usize>> =
             if matches!(relation, "references" | "tests") {
-                Some(self.bm25_index.documents_with(&name.to_lowercase()).into_iter().collect())
+                Some(
+                    self.bm25_index
+                        .documents_with(&name.to_lowercase())
+                        .into_iter()
+                        .collect(),
+                )
             } else {
                 None
             };
@@ -644,12 +692,14 @@ impl SembleIndex {
                     "definition" => chunk.symbols.iter().any(|s| s == name),
                     "callers" => chunk.calls.iter().any(|c| c == name),
                     "implementations" => chunk.bases.iter().any(|b| b == name),
-                    "tests" => !defining.contains(idx)
-                        && lexical_candidates
-                            .as_ref()
-                            .is_some_and(|set| set.contains(idx))
-                        && whole_word(&chunk.content)
-                        && is_test_path(&chunk.file_path),
+                    "tests" => {
+                        !defining.contains(idx)
+                            && lexical_candidates
+                                .as_ref()
+                                .is_some_and(|set| set.contains(idx))
+                            && whole_word(&chunk.content)
+                            && is_test_path(&chunk.file_path)
+                    }
                     _ => {
                         !defining.contains(idx)
                             && lexical_candidates
@@ -723,6 +773,49 @@ impl SembleIndex {
     pub fn chunks(&self) -> &[Chunk] {
         &self.chunks
     }
+
+    /// Read the source around a chunk's line range, expanding `context_lines`
+    /// above/below for agent UI. `...` marks the truncation point. Returns
+    /// `None` when the index has no local root (git-scoped sessions) or the
+    /// file is unreadable.
+    pub fn read_snippet_context(
+        &self,
+        rel_path: &str,
+        start_line: usize,
+        end_line: usize,
+        context_lines: usize,
+    ) -> Option<String> {
+        let root = self.root.as_ref()?;
+        let path = root.join(rel_path);
+        let raw = std::fs::read_to_string(&path).ok()?;
+        let file_lines: Vec<&str> = raw
+            .lines()
+            .map(|line| line.strip_suffix('\r').unwrap_or(line))
+            .collect();
+        let total = file_lines.len();
+        if start_line == 0 || end_line < start_line {
+            return Some(String::new());
+        }
+        let chunk_start = (start_line - 1).min(total);
+        let chunk_end = end_line.min(total);
+        let above_start = chunk_start.saturating_sub(context_lines);
+        let below_end = chunk_end.saturating_add(context_lines).min(total);
+
+        let mut out: Vec<&str> = Vec::new();
+        if above_start < chunk_start {
+            out.extend_from_slice(&file_lines[above_start..chunk_start]);
+            out.push("...");
+        }
+        if chunk_start < chunk_end {
+            out.extend_from_slice(&file_lines[chunk_start..chunk_end]);
+        }
+        if chunk_end < below_end {
+            out.push("...");
+            out.extend_from_slice(&file_lines[chunk_end..below_end]);
+        }
+        Some(out.join("\n"))
+    }
+
     pub fn graph(&self) -> &DependencyGraph {
         &self.graph
     }
@@ -755,19 +848,6 @@ impl SembleIndex {
             Some(indices)
         }
     }
-}
-
-fn compute_file_sizes(root: &Path, chunks: &[Chunk]) -> HashMap<String, usize> {
-    let mut sizes: HashMap<String, usize> = HashMap::new();
-    for chunk in chunks {
-        if sizes.contains_key(&chunk.file_path) {
-            continue;
-        }
-        if let Ok(content) = std::fs::read_to_string(root.join(&chunk.file_path)) {
-            sizes.insert(chunk.file_path.clone(), content.len());
-        }
-    }
-    sizes
 }
 
 /// File byte sizes from the already-loaded source stamps (zero I/O), falling
