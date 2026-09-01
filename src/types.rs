@@ -21,6 +21,12 @@ pub struct Chunk {
     /// Types the chunk's declarations extend or implement.
     #[serde(default)]
     pub bases: Vec<String>,
+    /// Enclosing scope chain (nearest container first, `>` joined, e.g.
+    /// `impl Server > fn handle`). None for top-level declarations and
+    /// languages/paths without a grammar. Used by the embedding-input header
+    /// so every chunk carries its structural position in the file.
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 impl Chunk {
@@ -41,6 +47,7 @@ impl Chunk {
             symbol_lines: Vec::new(),
             calls: Vec::new(),
             bases: Vec::new(),
+            scope: None,
         }
     }
 

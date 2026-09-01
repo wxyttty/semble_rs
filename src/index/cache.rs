@@ -27,7 +27,9 @@ use crate::types::Chunk;
 // (checkout, rsync, IDE rewrite) no longer trigger a full refresh.
 // v13: embedding_input prep (whitespace minify + identity header) folds
 // into the cache key; cached rows from prior input shapes are dropped.
-pub(crate) const CACHE_VERSION: u32 = 13;
+// v14: Chunk.scope field added (enclosing-container chain for the embedding
+// header v2). Payload structure changes, so old caches are dropped.
+pub(crate) const CACHE_VERSION: u32 = 14;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {

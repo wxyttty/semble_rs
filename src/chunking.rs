@@ -528,6 +528,63 @@ pub fn definition_node_kinds(language: &str) -> &'static [&'static str] {
 /// Collect `(name, 1-indexed line)` for every declaration in the tree.
 /// Recurses through nested definitions (e.g. methods inside an impl block);
 /// nodes without a `name` field child are skipped.
+/// Enclosing scope chain for a definition node, nearest container first,
+/// `>`-joined (e.g. `impl Server > fn handle`). Walks `node.parent()` and
+/// collects container-kind nodes with a usable name. Containers mirror the
+/// graph.rs structural set; unnamed containers are skipped rather than
+/// emitting placeholders. Returns None when the definition sits at file
+/// scope (the common case for scripts and flat modules).
+pub fn collect_scope_chain(node: &Node, source: &[u8]) -> Option<String> {
+    const CONTAINER_KINDS: &[&str] = &[
+        // Rust
+        "impl_item",
+        "trait_item",
+        "mod_item",
+        // Python
+        "class_definition",
+        // JS/TS
+        "class_declaration",
+        "class",
+        // Go
+        "type_declaration",
+        // C++
+        "namespace_definition",
+        "class_specifier",
+        // Java/Kotlin/C# style containers
+        "class_body",
+    ];
+    const NAME_FIELDS: &[&str] = &["name", "type"];
+
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if CONTAINER_KINDS.contains(&parent.kind()) {
+            let mut name: Option<String> = None;
+            for field in NAME_FIELDS {
+                if let Some(name_node) = parent.child_by_field_name(field) {
+                    let text = &source[name_node.start_byte()..name_node.end_byte()];
+                    if let Ok(text) = std::str::from_utf8(text) {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() && trimmed != "_" {
+                            name = Some(trimmed.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(name) = name {
+                parts.push(name);
+            }
+        }
+        current = parent.parent();
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" > "))
+    }
+}
+
 fn collect_definitions(root: &Node, language: &str, source: &[u8]) -> Vec<(String, usize)> {
     let wanted = definition_node_kinds(language);
     if wanted.is_empty() {
@@ -655,14 +712,14 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
         let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
         // Keep parity with the tree-sitter path: window oversized sections.
         let windowed = split_oversized_chunks(source, &merged, SEMANTIC_WINDOW_CHARS);
-        return assemble_chunks(source, file_path, language, &windowed, &[], &[], &[]);
+        return assemble_chunks(source, file_path, language, &windowed, &[], &[], &[], &[]);
     }
     if language == Some("vue") {
         let boundaries = vue_block_boundaries(source);
         let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
         // Keep parity with the tree-sitter path: window oversized sections.
         let windowed = split_oversized_chunks(source, &merged, SEMANTIC_WINDOW_CHARS);
-        return assemble_chunks(source, file_path, language, &windowed, &[], &[], &[]);
+        return assemble_chunks(source, file_path, language, &windowed, &[], &[], &[], &[]);
     }
     match language.and_then(|lang| Some((parse_source(source, lang)?, lang))) {
         Some((tree, lang)) => chunk_from_tree_root(source, file_path, language, &tree.root_node(), lang),
@@ -675,7 +732,7 @@ fn build_line_fallback_chunks(source: &str, file_path: &str, language: Option<&s
         chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS),
         Vec::new(),
     );
-    assemble_chunks(source, file_path, language, &boundaries, &declared, &[], &[])
+    assemble_chunks(source, file_path, language, &boundaries, &declared, &[], &[], &[])
 }
 
 pub fn chunk_from_tree_root(
@@ -688,10 +745,48 @@ pub fn chunk_from_tree_root(
     let definitions = collect_definitions(root, lang, source.as_bytes());
     let (calls, bases) = collect_calls_and_bases(root, lang, source.as_bytes());
     let mut def_starts: Vec<usize> = Vec::new();
+    let mut scopes: Vec<(String, usize, usize)> = Vec::new(); // (chain, start_byte, end_byte)
     let mut cursor = root.walk();
+    // Scope chain per top-level definition. Two shapes:
+    // - nested defs (fn inside impl): the chain of ancestor containers;
+    // - a top-level container itself (impl Server, class Foo): its own name,
+    //   because the chunk's body belongs to that structural unit.
     for child in root.children(&mut cursor) {
         if is_definition_node(lang, &child) {
             def_starts.push(child.start_byte());
+            let chain = collect_scope_chain(&child, source.as_bytes())
+                .or_else(|| {
+                    // No enclosing container: use the definition's own name if
+                    // it is itself a container (impl/trait/class/mod).
+                    let is_container = matches!(
+                        child.kind(),
+                        "impl_item"
+                            | "trait_item"
+                            | "mod_item"
+                            | "class_definition"
+                            | "class_declaration"
+                            | "class_specifier"
+                            | "namespace_definition"
+                    );
+                    if !is_container {
+                        return None;
+                    }
+                    for field in ["name", "type"] {
+                        if let Some(n) = child.child_by_field_name(field) {
+                            let text = &source.as_bytes()[n.start_byte()..n.end_byte()];
+                            if let Ok(t) = std::str::from_utf8(text) {
+                                let t = t.trim();
+                                if !t.is_empty() && t != "_" {
+                                    return Some(t.to_string());
+                                }
+                            }
+                        }
+                    }
+                    None
+                });
+            if let Some(chain) = chain {
+                scopes.push((chain, child.start_byte(), child.end_byte()));
+            }
         }
     }
     if def_starts.is_empty() {
@@ -729,7 +824,16 @@ pub fn chunk_from_tree_root(
     } else {
         split_oversized_chunks(source, &merged, window_chars)
     };
-    assemble_chunks(source, file_path, language, &windowed, &definitions, &calls, &bases)
+    assemble_chunks(
+        source,
+        file_path,
+        language,
+        &windowed,
+        &definitions,
+        &calls,
+        &bases,
+        &scopes,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -741,6 +845,7 @@ fn assemble_chunks(
     declared: &[(String, usize)],
     calls: &[(String, usize)],
     bases: &[(String, usize)],
+    scopes: &[(String, usize, usize)],
 ) -> Vec<Chunk> {
 
     let mut chunks = Vec::new();
@@ -762,6 +867,22 @@ fn assemble_chunks(
             end_line,
             language.map(String::from),
         ));
+
+        // Scope chain: the merged chunk inherits the chain of the first
+        // definition whose byte range overlaps the chunk. Top-level chunks
+        // and files without container scopes stay None.
+        if !scopes.is_empty() {
+            let last = chunks.last_mut().expect("chunk was just pushed");
+            for (chain, s, e) in scopes {
+                // Overlap test in bytes: chain's definition intersects chunk.
+                if *s < end_index && *e > boundary.start {
+                    if last.scope.is_none() {
+                        last.scope = Some(chain.clone());
+                    }
+                    break;
+                }
+            }
+        };
 
         if !declared.is_empty() {
             let last = chunks.last_mut().expect("chunk was just pushed");
@@ -814,6 +935,39 @@ mod tests {
                 assert!((c.start_line..=c.end_line).contains(&line));
             }
         }
+    }
+
+
+    #[test]
+    fn scope_chain_extracted_for_nested_definitions() {
+        let source = "pub struct Server;\n\nimpl Server {\n    pub fn handle(&self) {\n        let x = 1;\n    }\n}\n";
+        let chunks = chunk_source(source, "server.rs", Some("rust"));
+        let with_scope: Vec<&Chunk> = chunks.iter().filter(|c| c.scope.is_some()).collect();
+        assert!(!with_scope.is_empty(), "impl-nested fn must carry a scope");
+        let scope = with_scope[0].scope.as_deref().unwrap();
+        assert!(scope.contains("Server"), "chain must contain container name: {scope}");
+    }
+
+    #[test]
+    fn scope_chain_none_for_top_level_definitions() {
+        let source = "pub fn standalone() {\n    let x = 1;\n}\n";
+        let chunks = chunk_source(source, "flat.rs", Some("rust"));
+        assert!(chunks.iter().all(|c| c.scope.is_none()), "top-level fn has no container");
+    }
+
+    #[test]
+    fn embedding_header_renders_scope_three_part_form() {
+        let mut c = crate::types::Chunk::new(
+            "fn body".to_string(),
+            "src/http/mod.rs".to_string(),
+            10,
+            20,
+            Some("rust".to_string()),
+        );
+        c.scope = Some("impl Server > fn handle".to_string());
+        c.symbols.push("handle_request".to_string());
+        let h = crate::index::create::embedding_header(&c);
+        assert_eq!(h, "// src/http/mod.rs | impl Server > fn handle | defines: handle_request");
     }
 
     #[test]

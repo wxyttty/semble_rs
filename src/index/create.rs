@@ -21,10 +21,16 @@ const MAX_FILE_BYTES: u64 = 1_000_000;
 pub(crate) fn embedding_header(chunk: &Chunk) -> String {
     let path = &chunk.file_path;
     let symbol = chunk.symbols.first().map(|s| s.as_str()).unwrap_or("");
-    if symbol.is_empty() {
-        format!("// {path}")
-    } else {
-        format!("// {path} | defines: {symbol}")
+    // v2: scope chain first (structural position), then declaration. Both
+    // segments are optional - top-level chunks and doc files degrade to the
+    // shorter forms.
+    match (chunk.scope.as_deref(), symbol) {
+        (Some(scope), sym) if !sym.is_empty() => {
+            format!("// {path} | {scope} | defines: {sym}")
+        }
+        (Some(scope), _) => format!("// {path} | {scope}"),
+        (None, sym) if !sym.is_empty() => format!("// {path} | defines: {sym}"),
+        (None, _) => format!("// {path}"),
     }
 }
 
