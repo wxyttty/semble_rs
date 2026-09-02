@@ -85,6 +85,11 @@ const STEM_BOOST_MULTIPLIER: f64 = 1.0;
 const FILE_COHERENCE_BOOST_FRAC: f64 = 0.2;
 const AGGREGATE_TOP_N: usize = 3;
 const AGGREGATE_DECAY: f64 = 0.2;
+/// Score fraction for a file's second chunk under coverage backfill (see
+/// aggregate_file_scores). Above MIN_SCORE_RATIO so it survives the
+/// post-rerank low-score filter; well below the representative so it
+/// never outranks it or single-chunk files.
+const COVERAGE_SECONDARY_FRACTION: f64 = 0.3;
 
 static STOPWORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     "a an and are as at be by do does for from has have how if in is it not of on or the to was \
@@ -164,6 +169,12 @@ pub fn aggregate_file_scores(
         return HashMap::new();
     }
 
+    let max_per_file = std::env::var("SEMBLE_COVERAGE_MAX_PER_FILE")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1);
+
     let mut by_file: HashMap<&str, Vec<(usize, f64)>> = HashMap::new();
     for (&idx, &score) in scores {
         by_file
@@ -186,6 +197,18 @@ pub fn aggregate_file_scores(
             .map(|(rank, &(_, score))| score * AGGREGATE_DECAY.powi(rank as i32))
             .sum();
         aggregated.insert(candidates[0].0, total);
+        // Coverage backfill: the per-file aggregate collapses every file to
+        // its single representative chunk, so rerank_topk can never see a
+        // file's second region — SIBLING boost work is discarded and a
+        // long file's other relevant area never reaches the agent. With
+        // max_per_file > 1, re-admit the next-best chunks at a fraction of
+        // the file's aggregate score: high enough to survive
+        // MIN_SCORE_RATIO (0.12), low enough to rank behind the
+        // representative and behind single-chunk files. Default 1 keeps
+        // historical behavior bit-for-bit.
+        for &(idx, score) in candidates.iter().take(max_per_file).skip(1) {
+            aggregated.insert(idx, total * COVERAGE_SECONDARY_FRACTION);
+        }
     }
     aggregated
 }

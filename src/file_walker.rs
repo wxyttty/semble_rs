@@ -501,10 +501,16 @@ pub fn walk_files(
 }
 
 /// Heuristic to skip minified / bundled assets that pollute search results.
-/// Filename-pattern only: `.min.js`, `.min.css`, `.bundle.js`, etc.
+/// Filename-pattern only: `.min.js`, `.min.css`, `.bundle.js`, etc., plus
+/// exact lockfile names whose `.json` extension would otherwise pass the
+/// extension allowlist (OCE-style admission: only block names that intersect
+/// the allowlist; other generated suffixes are already excluded by it).
 pub fn is_likely_minified(path: &Path) -> bool {
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
         let lower = name.to_lowercase();
+        if LOCKFILE_NAMES.contains(&lower.as_str()) {
+            return true;
+        }
         for pat in MINIFIED_FILENAME_PATTERNS {
             if lower.contains(pat) {
                 return true;
@@ -513,6 +519,11 @@ pub fn is_likely_minified(path: &Path) -> bool {
     }
     false
 }
+
+/// Exact lockfile names inside the extension allowlist. Lock files are
+/// machine-generated state snapshots with no retrieval value; one
+/// `package-lock.json` can be hundreds of thousands of lines.
+const LOCKFILE_NAMES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json"];
 
 const MINIFIED_FILENAME_PATTERNS: &[&str] = &[
     ".min.js",
@@ -552,5 +563,16 @@ mod tests {
         assert!(!is_likely_minified(&PathBuf::from("normal.js")));
         assert!(!is_likely_minified(&PathBuf::from("src/main.rs")));
         assert!(!is_likely_minified(&PathBuf::from("auth.ts")));
+    }
+
+    #[test]
+    fn detects_lockfiles_inside_allowlist() {
+        assert!(is_likely_minified(&PathBuf::from("package-lock.json")));
+        assert!(is_likely_minified(&PathBuf::from("npm-shrinkwrap.json")));
+        // 大小写不敏感（macOS/Windows 文件系统语义对齐）
+        assert!(is_likely_minified(&PathBuf::from("PACKAGE-LOCK.JSON")));
+        // 普通 .json 配置不受影响
+        assert!(!is_likely_minified(&PathBuf::from("tsconfig.json")));
+        assert!(!is_likely_minified(&PathBuf::from("package.json")));
     }
 }

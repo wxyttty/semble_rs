@@ -107,6 +107,17 @@ pub(crate) fn process_one_file(
         Err(_) => return None,
     };
     let io_ms = io_started.elapsed().as_millis();
+    // Git 同款 NUL 字节信号判二进制。白名单扩展名挡不住内容为二进制的
+    // 文件（损坏文件 / 扩展名误标的产物）；lossy 读入后照常切块会索引出
+    // 纯噪声 chunk。与 oversize 同形态返回空 work，保持 walk 计数一致。
+    if source.contains('\0') {
+        return Some(FileWork {
+            chunks: Vec::new(),
+            node: None,
+            io_ms,
+            parse_ms: 0,
+        });
+    }
 
     let parse_started = Instant::now();
     let language = language_for_path(file_path);
@@ -673,4 +684,34 @@ pub fn create_index_from_path(
     // Corpus-mined CJK translation table; empty for repos without CJK text.
     let cjk_expansion = build_cjk_expansion(&chunks, 5, 2);
     Ok((bm25_index, raw_embeddings, chunks, graph, cjk_expansion))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nul_byte_content_is_admitted_as_empty_work() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("binary.json");
+        std::fs::write(&path, b"{\"key\": \"value\x00truncated\"}").expect("write");
+        let work = process_one_file(&path, dir.path(), false, false)
+            .expect("oversize/binary files still produce FileWork");
+        assert!(
+            work.chunks.is_empty() && work.node.is_none(),
+            "NUL-containing file must not produce chunks or graph nodes"
+        );
+    }
+
+    #[test]
+    fn plain_json_still_chunks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("plain.json");
+        std::fs::write(&path, "{\"key\": \"value\"}").expect("write");
+        let work = process_one_file(&path, dir.path(), false, false).expect("work");
+        assert!(
+            !work.chunks.is_empty(),
+            "plain JSON must keep chunking unchanged"
+        );
+    }
 }

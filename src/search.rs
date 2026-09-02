@@ -94,8 +94,96 @@ fn query_variants(query: &str) -> Vec<String> {
             out.push(stripped[stripped.len() - 3..].join(" "));
         }
     }
+    if let Some(alias) = cjk_filename_alias(query) {
+        out.push(alias);
+    }
     out.retain(|v| v != query);
     out
+}
+
+/// Offline stand-in for OCE's LLM filename-variant rewriting. CJK queries
+/// share no surface tokens with English file names ("变更历史在哪里" vs
+/// CHANGELOG.md), and CJK already avoids the semantic channel, so without
+/// an alias bridge the BM25 path can never reach the target file. Entries
+/// are generic world knowledge (concept → common file-name stems), not
+/// single-repo priors — same generalization contract as OCE's
+/// EXTENSION_SEMANTICS table.
+const CJK_FILENAME_ALIASES: &[(&[&str], &str, &[&str])] = &[
+    (
+        &["变更", "修改", "历史", "版本", "更新", "변경", "버전", "이력"],
+        "CHANGELOG CHANGES HISTORY",
+        &["md", "rst", "txt"],
+    ),
+    (
+        &["许可", "授权", "版权", "라이선스", "저작권"],
+        "LICENSE COPYING NOTICE",
+        &[],
+    ),
+    (
+        &["贡献", "기여"],
+        "CONTRIBUTING CONTRIBUTORS",
+        &[],
+    ),
+    (
+        &["配置", "설정"],
+        "config settings setup",
+        &["yaml", "yml", "toml", "ini", "json"],
+    ),
+    (
+        &["构建", "编译", "빌드", "컴파일"],
+        "build Makefile compile",
+        &[],
+    ),
+    (
+        &["测试", "테스트"],
+        "test tests spec",
+        &[],
+    ),
+    (
+        &["安装", "설치"],
+        "install INSTALL setup",
+        &[],
+    ),
+    (
+        &["架构", "아키텍처"],
+        "ARCHITECTURE design overview",
+        &["md", "rst", "txt"],
+    ),
+];
+
+/// When a CJK/Hangul query hits a concept in `CJK_FILENAME_ALIASES`, return
+/// the alias file-name stems as one extra query variant. Only fires for
+/// CJK queries — English queries already share the token space.
+fn cjk_filename_alias(query: &str) -> Option<String> {
+    cjk_filename_alias_stems(query).map(|s| s.to_string())
+}
+
+/// Shared stem lookup for the query-variant and artifact-injection paths.
+fn cjk_filename_alias_stems(query: &str) -> Option<&'static str> {
+    cjk_filename_alias_entry(query).map(|(_, stems, _)| stems)
+}
+
+/// Extension mapping for the artifact-injection second pass: a CJK concept
+/// that names a document/config artifact activates the same restricted
+/// extension pass that English artifact queries get from their intent regex.
+pub fn cjk_filename_alias_exts(query: &str) -> Option<&'static [&'static str]> {
+    cjk_filename_alias_entry(query).and_then(|(_, _, exts)| (!exts.is_empty()).then_some(exts))
+}
+
+fn cjk_filename_alias_entry(
+    query: &str,
+) -> Option<(
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static str],
+)> {
+    if !crate::tokens::contains_cjk_or_hangul(query) {
+        return None;
+    }
+    CJK_FILENAME_ALIASES
+        .iter()
+        .find(|(markers, _, _)| markers.iter().any(|m| query.contains(m)))
+        .map(|(m, s, e)| (*m, *s, *e))
 }
 
 /// Reciprocal-rank fusion of already-scored candidate maps (one per query
@@ -117,6 +205,7 @@ fn rrf_merge(maps: &[HashMap<usize, f64>]) -> HashMap<usize, f64> {
 /// score: high enough to reach top-5, low enough to stay behind a strongly
 /// matching code file when the intent term was a false positive.
 const ARTIFACT_INTENT_INJECT_FLOOR: f64 = 0.6;
+
 
 fn normalize_scores(scores: &HashMap<usize, f64>) -> HashMap<usize, f64> {
     // Default is z-standardization: min-max lets a single outlier compress
@@ -650,6 +739,35 @@ pub fn fit_results_to_line_budget(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cjk_alias_variant_generated_for_cjk_queries() {
+        assert_eq!(
+            cjk_filename_alias("版本变更历史在哪里").as_deref(),
+            Some("CHANGELOG CHANGES HISTORY")
+        );
+        assert_eq!(
+            cjk_filename_alias("라이선스 파일이 어디에 있나요").as_deref(),
+            Some("LICENSE COPYING NOTICE")
+        );
+        assert_eq!(
+            cjk_filename_alias("配置文件在哪里").as_deref(),
+            Some("config settings setup")
+        );
+        // 无概念命中 → None
+        assert_eq!(cjk_filename_alias("随机函数实现"), None);
+        // 非CJK 查询永不触发
+        assert_eq!(cjk_filename_alias("version change history"), None);
+    }
+
+    #[test]
+    fn query_variants_includes_cjk_alias() {
+        let variants = query_variants("版本变更历史在哪里");
+        assert!(variants.iter().any(|v| v.contains("CHANGELOG")), "{variants:?}");
+        // 英文查询无别名变体
+        let en = query_variants("version change history");
+        assert!(!en.iter().any(|v| v.contains("CHANGELOG")));
+    }
 
     fn budget_chunk(start: usize, end: usize) -> SearchResult {
         SearchResult {
@@ -1232,6 +1350,9 @@ pub fn search_hybrid(
                 if variant == query {
                     continue;
                 }
+                if std::env::var_os("SEMBLE_DEBUG_MULTIQUERY").is_some() {
+                    eprintln!("[multiquery] variant={variant:?}");
+                }
                 if let Ok(v_emb) = encoder.encode_single(&variant) {
                     let v_semantic: HashMap<usize, f64> = semantic_index
                         .query(&v_emb, candidate_count, selector)
@@ -1263,6 +1384,17 @@ pub fn search_hybrid(
                         let sem = v_norm_semantic.get(&idx).copied().unwrap_or(0.0);
                         let bm = v_norm_bm25.get(&idx).copied().unwrap_or(0.0);
                         v_map.insert(idx, alpha_weight * sem + (1.0 - alpha_weight) * bm);
+                    }
+                    if std::env::var_os("SEMBLE_DEBUG_MULTIQUERY").is_some() {
+                        let mut top: Vec<(usize, f64)> =
+                            v_map.iter().map(|(&i, &v)| (i, v)).collect();
+                        top.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                        let names: Vec<String> = top
+                            .iter()
+                            .take(5)
+                            .map(|(i, v)| format!("{}={v:.3}", chunks[*i].file_path))
+                            .collect();
+                        eprintln!("[multiquery] v_map top: {names:?}");
                     }
                     if !v_map.is_empty() {
                         variant_maps.push(v_map);
@@ -1336,8 +1468,21 @@ pub fn search_hybrid(
     // in rerank would never see them. When the query asks for an artifact,
     // run a BM25 pass restricted to matching extensions and inject its best
     // hits at a floor relative to the current best combined score.
+    // CJK alias concepts ("变更历史" → CHANGELOG) feed the same path:
+    // alias stems join the BM25 token set for the restricted pass, and the
+    // concept maps to matching extensions, so a Chinese query can reach
+    // CHANGELOG.md whose surface tokens it does not share (offline stand-in
+    // for OCE's LLM filename-variant rewriting). Semantics-only changes
+    // (query_variants bonus) stay active for non-artifact concepts.
+    let alias_active = std::env::var("SEMBLE_CJK_ALIAS").ok().as_deref() != Some("off");
     mark("fuse");
-    if let Some(exts) = crate::ranking::penalties::artifact_intent_extensions(query) {
+    let alias_exts: Option<&'static [&'static str]> = if alias_active {
+        cjk_filename_alias_exts(query)
+    } else {
+        None
+    };
+    let artifact_exts = crate::ranking::penalties::artifact_intent_extensions(query).or(alias_exts);
+    if let Some(exts) = artifact_exts {
         if !tokens.is_empty() {
             let mut mask = vec![false; chunks.len()];
             for (idx, chunk) in chunks.iter().enumerate() {
@@ -1352,7 +1497,18 @@ pub fn search_hybrid(
             // almost no surface tokens with the NL query, but the file name
             // usually does. Score stems against the expanded query tokens.
             use std::collections::HashSet as _HashSet;
-            let qset: _HashSet<String> = tokens.iter().cloned().collect();
+            let mut qtokens = tokens.clone();
+            if alias_active {
+                if let Some(alias_stems) = cjk_filename_alias_stems(query) {
+                    for stem in alias_stems.split_whitespace() {
+                        let s = stem.to_ascii_lowercase();
+                        if !qtokens.contains(&s) {
+                            qtokens.push(s);
+                        }
+                    }
+                }
+            }
+            let qset: _HashSet<String> = qtokens.iter().cloned().collect();
             let mut matches: Vec<(usize, usize)> = Vec::new();
             for (idx, chunk) in chunks.iter().enumerate() {
                 let fp = chunk.file_path.as_str();
@@ -1424,6 +1580,14 @@ pub fn search_hybrid(
     }
     mark("boosts");
 
+    if std::env::var_os("SEMBLE_DEBUG_MULTIQUERY").is_some() {
+        let mut dbg: Vec<String> = combined
+            .iter()
+            .map(|(i, v)| format!("{}={v:.3}", chunks[*i].file_path))
+            .collect();
+        dbg.sort();
+        eprintln!("[multiquery] combined before aggregate: {dbg:?}");
+    }
     let aggregated = aggregate_file_scores(&combined, chunks);
     let best_aggregate = aggregated.values().copied().fold(0.0, f64::max);
     let path_scores = if is_symbol_query(query) {
@@ -1450,7 +1614,7 @@ pub fn search_hybrid(
         .collect();
     let issue_path_scores_map =
         issue_file_path_scores_for_paths(query, &unique_candidate_paths);
-    let combined: HashMap<usize, f64> = aggregated
+    let mut combined: HashMap<usize, f64> = aggregated
         .into_iter()
         .map(|(idx, score)| {
             let evidence = if best_aggregate > 0.0 {
@@ -1535,6 +1699,7 @@ pub fn search_hybrid(
         })
         .collect();
     mark("heuristics");
+
     // Diversification pool floor. Default 0 = historical behavior
     // (pool == top_k): a wider floor measured as pure churn on reg121
     // (3 up / 5 down, no hit1 change) and flat on dev500. Kept as a knob.

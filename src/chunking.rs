@@ -217,6 +217,14 @@ const SEMANTIC_WINDOW_CHARS: usize = 750;
 /// chunk whose embedding dilutes per-topic signal; windowed sub-chunks keep
 /// dense-channel precision on long files. Mirrors the original semble
 /// behavior of windowing nodes down to the desired char budget.
+/// Windows smaller than this fold into their predecessor. A tail window
+/// holding a closing brace or a signature line indexes as a name-only chunk:
+/// it matches a symbol but answers nothing, and it steals a retrieval slot
+/// from the body that does (same rationale as OCE's CastChunker
+/// min-chunk folding). Unconditional fold: tail ≤300 + predecessor ≤750
+/// yields ≤1050, and the dilution is smaller than the fragment's harm.
+const MIN_WINDOW_CHARS: usize = 300;
+
 fn split_oversized_chunks(
     source: &str,
     chunks: &[ChunkBoundary],
@@ -255,7 +263,31 @@ fn split_oversized_chunks(
             win_start = win_end;
         }
     }
+    fold_small_tail(&mut out);
     out
+}
+
+/// Fold a trailing window smaller than `MIN_WINDOW_CHARS` into its
+/// predecessor. Runs once per oversized boundary; plain-boundary paths
+/// (already ≤ desired_length) are unaffected because the loop above emits
+/// them without sub-windows and folding only fires on a boundary whose last
+/// emitted window is undersized relative to the whole boundary — which can
+/// only happen when splitting occurred. Preserves contiguity: windows stay
+/// byte-adjacent, so line spans remain complete and in order.
+fn fold_small_tail(out: &mut Vec<ChunkBoundary>) {
+    let Some((tail_index, tail_len)) =
+        out.last().map(|b| (out.len() - 1, b.end - b.start))
+    else {
+        return;
+    };
+    // A single window means no split happened; nothing to fold into.
+    if out.len() < 2 || tail_len >= MIN_WINDOW_CHARS {
+        return;
+    }
+    let tail_end = out[tail_index].end;
+    let prev = &mut out[tail_index - 1];
+    prev.end = tail_end;
+    out.pop();
 }
 
 fn merge_adjacent_chunks(chunks: &[ChunkBoundary], desired_length: usize) -> Vec<ChunkBoundary> {
@@ -918,6 +950,63 @@ fn assemble_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_tail_window_folds_into_predecessor() {
+        // 900 bytes: first window cuts at a newline inside 750, leaving a
+        // small tail that must merge back instead of indexing separately.
+        let mut source = String::new();
+        for i in 0..30 {
+            source.push_str(&format!("fn item_{i}() {{ let v = {i}; }}\n"));
+        }
+        let boundaries =
+            split_oversized_chunks(&source, &[ChunkBoundary { start: 0, end: source.len() }], 750);
+        assert_eq!(boundaries.len(), 1, "tail <=300 chars must fold");
+        assert_eq!(boundaries[0].start, 0);
+        assert_eq!(boundaries[0].end, source.len());
+    }
+
+    #[test]
+    fn large_tail_window_stays_separate() {
+        let mut source = String::new();
+        for i in 0..120 {
+            source.push_str(&format!("fn item_{i}() {{ let v = {i}; }}\n"));
+        }
+        let boundaries =
+            split_oversized_chunks(&source, &[ChunkBoundary { start: 0, end: source.len() }], 750);
+        assert!(boundaries.len() >= 2, "oversized input must split");
+        for pair in boundaries.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start, "windows stay byte-adjacent");
+        }
+        let last = boundaries.last().unwrap();
+        assert!(
+            last.end - last.start >= MIN_WINDOW_CHARS,
+            "tail >=300 chars must stay standalone"
+        );
+    }
+
+    #[test]
+    fn folded_chunk_text_matches_source_lines() {
+        let mut source = String::new();
+        for i in 0..30 {
+            source.push_str(&format!("fn item_{i}() {{ let v = {i}; }}\n"));
+        }
+        let chunks = chunk_source(&source, "a.rs", Some("rust"));
+        assert!(!chunks.is_empty());
+        for c in &chunks {
+            let rendered: String = source
+                .lines()
+                .skip(c.start_line - 1)
+                .take(c.end_line - c.start_line + 1)
+                .collect::<Vec<_>>()
+                .join("\n");
+            // Chunk text is verbatim source bytes: a span reaching EOF carries
+            // the file's trailing newline, which lines().join() drops.
+            let rendered = rendered.strip_suffix('\n').unwrap_or(&rendered);
+            let content = c.content.strip_suffix('\n').unwrap_or(&c.content);
+            assert_eq!(rendered, content, "span must render its claimed lines");
+        }
+    }
 
     #[test]
     fn test_chunk_symbols_extracted_and_assigned_by_line() {

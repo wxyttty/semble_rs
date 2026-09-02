@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use std::rc::Rc;
+
 use once_cell::sync::Lazy;
 use regex::Regex;
 
@@ -168,13 +170,34 @@ pub fn rerank_topk(
     let mut penalised: Vec<(usize, f64)> = Vec::with_capacity(scores.len());
     let test_penalty = test_penalty_for_query(query);
     let example_penalty = example_penalty_for_query(query);
-    let artifact_exts = artifact_intent_extensions(query);
+    // CJK alias concepts extend the artifact surface: "变更历史" names a
+    // docs artifact exactly like the English intent regexes do, so its
+    // extensions get the same slot-penalty exemption and rerank-time floor.
+    let alias_exts = if std::env::var("SEMBLE_CJK_ALIAS").ok().as_deref() != Some("off") {
+        crate::search::cjk_filename_alias_exts(query)
+    } else {
+        None
+    };
+    let artifact_exts: Option<Rc<[&str]>> = match (
+        artifact_intent_extensions(query),
+        alias_exts,
+    ) {
+        (Some(builtin), Some(alias)) => {
+            let mut merged: Vec<&str> = builtin.to_vec();
+            merged.extend_from_slice(alias);
+            Some(merged.into())
+        }
+        (Some(builtin), None) => Some(builtin.to_vec().into()),
+        (None, Some(alias)) => Some(alias.to_vec().into()),
+        (None, None) => None,
+    };
 
     for (&idx, &score) in scores {
         let penalty = if penalise_paths {
             let fp = chunks[idx].file_path.as_str();
             let fp = chunks[idx].file_path.as_str();
             let ext_match = artifact_exts
+                .as_ref()
                 .is_some_and(|exts| exts.contains(&path_extension(fp)));
             let mut penalty = if penalise_paths && !ext_match {
                 *penalty_cache
@@ -197,7 +220,7 @@ pub fn rerank_topk(
     // matching-extension entries at a fraction of the best score so the
     // likely-answer artifact is visible; internal ordering among candidates
     // still follows their own scores.
-    if let Some(exts) = artifact_exts {
+    if let Some(exts) = artifact_exts.as_deref() {
         // Floor relative to the best NON-artifact score: artifacts complement
         // a strong code answer without ever displacing it.
         let best_other: Option<f64> = penalised
@@ -240,17 +263,41 @@ pub fn rerank_topk(
 
     // Search results are consumed as file locations by agents.  Returning two
     // chunks from the same file spends result slots without adding a new place
-    // to inspect, so select at most one representative chunk per file.  The
-    // highest-scoring chunk is encountered first because `penalised` is sorted.
-    let mut selected_files: HashMap<&str, ()> = HashMap::new();
+    // to inspect, so the first pass selects one representative chunk per file.
+    // The highest-scoring chunk is encountered first because `penalised` is
+    // sorted. When files run out before top_k, a second pass backfills each
+    // file's next-best NON-OVERLAPPING chunk (OCE CoverageSelector-style):
+    // boost_sibling_chunks lifts those siblings into the pool, so dropping
+    // them unconditionally wastes that work — a 3000-line file's second
+    // relevant region can otherwise never reach the agent.
+    let max_per_file = std::env::var("SEMBLE_COVERAGE_MAX_PER_FILE")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let overlap_threshold = std::env::var("SEMBLE_COVERAGE_OVERLAP")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.6);
+    // file -> selected (start, end) spans, for overlap suppression.
+    let mut selected_spans: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
     let mut selected: Vec<(f64, usize)> = Vec::with_capacity(top_k);
 
     for &(idx, pen_score) in &penalised {
         let fp = chunks[idx].file_path.as_str();
-        if selected_files.contains_key(fp) {
+        let count = selected_spans.entry(fp).or_default().len();
+        if count >= max_per_file {
             continue;
         }
-        selected_files.insert(fp, ());
+        let span = (chunks[idx].start_line, chunks[idx].end_line);
+        if overlap_threshold > 0.0
+            && selected_spans[fp]
+                .iter()
+                .any(|&(s, e)| spans_overlap(span, (s, e), overlap_threshold))
+        {
+            continue;
+        }
+        selected_spans.get_mut(fp).expect("entry just created").push(span);
         selected.push((pen_score, idx));
         if selected.len() >= top_k {
             break;
@@ -263,6 +310,21 @@ pub fn rerank_topk(
         .take(top_k)
         .map(|(score, idx)| (idx, score))
         .collect()
+}
+
+/// Fraction of the shorter span that overlaps an already-selected span
+/// above which a candidate is suppressed (OCE CoverageSelector default).
+fn spans_overlap(
+    a: (usize, usize),
+    b: (usize, usize),
+    threshold: f64,
+) -> bool {
+    let overlap = a.1.min(b.1).saturating_sub(a.0.max(b.0).saturating_sub(1));
+    if overlap == 0 {
+        return false;
+    }
+    let shorter = (a.1 - a.0 + 1).min(b.1 - b.0 + 1);
+    (overlap as f64 / shorter as f64) >= threshold
 }
 
 /// Whether a path names a test file or lives in a test directory; used by
@@ -374,6 +436,40 @@ mod tests {
     }
 
     #[test]
+    fn coverage_backfill_returns_second_chunk_of_same_file() {
+        // 非重叠行区间：max2 时同文件第二块按分插序入选（0.9 > b 0.8）。
+        let chunks = vec![
+            chunk("src/a.rs", 1),
+            chunk("src/a.rs", 20),
+            chunk("src/b.rs", 1),
+        ];
+        let scores = HashMap::from([(0, 1.0), (1, 0.9), (2, 0.8)]);
+
+        std::env::set_var("SEMBLE_COVERAGE_MAX_PER_FILE", "2");
+        let results = rerank_topk(&scores, &chunks, 3, false, "implementation");
+        std::env::remove_var("SEMBLE_COVERAGE_MAX_PER_FILE");
+
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].0, 0);
+        assert_eq!(results[1].0, 1, "a.rs secondary ranks by its own score");
+        assert_eq!(results[2].0, 2);
+    }
+
+    #[test]
+    fn coverage_backfill_suppresses_overlapping_spans() {
+        // 同文件两块行区间完全重叠（同为 1-2）：重叠率 1.0 ≥ 0.6 →
+        // max2 也不得回填。
+        let chunks = vec![chunk("src/a.rs", 1), chunk("src/a.rs", 1)];
+        let scores = HashMap::from([(0, 1.0), (1, 0.9)]);
+
+        std::env::set_var("SEMBLE_COVERAGE_MAX_PER_FILE", "2");
+        let results = rerank_topk(&scores, &chunks, 2, false, "implementation");
+        std::env::remove_var("SEMBLE_COVERAGE_MAX_PER_FILE");
+
+        assert_eq!(results.len(), 1);
+    }
+
+    #[test]
     fn rerank_applies_path_penalty_before_deduplication() {
         let chunks = vec![chunk("tests/a.rs", 1), chunk("src/b.rs", 1)];
         let scores = HashMap::from([(0, 1.0), (1, 0.8)]);
@@ -436,3 +532,4 @@ mod tests {
         assert_eq!(results[0].0, 1);
     }
 }
+
