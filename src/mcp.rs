@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::encoder::StaticEncoder;
 use crate::index::SembleIndex;
-use crate::telemetry::{record_feedback, record_search};
+use crate::telemetry::{record_feedback, record_search, record_touch};
 use crate::utils::{file_chunk_ranges, is_git_url, resolve_chunk_detailed};
 
 struct ServerState {
@@ -396,6 +396,8 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
             let index = state.index(&repo, state.content_scope)?;
             let results =
                 index.navigate(symbol, relation, top_k.max(1), None);
+            let files: Vec<&str> = results.iter().map(|r| r.chunk.file_path.as_str()).collect();
+            let _ = record_touch("mcp", &repo, "navigate", Some(symbol), &files);
             Ok(text_result(json!({
                 "total": results.len(),
                 "results": results.iter().map(|r| json!({
@@ -441,8 +443,13 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 };
                 return Ok(error_response(None, hint));
             };
+            let rel = index.find_related(resolution.chunk, top_k.max(1));
+            let rel_files: Vec<&str> = rel.iter().map(|r| r.chunk.file_path.as_str()).collect();
+            // Anchor = the input file the agent already reached for; that alone
+            // marks the *prior* search that surfaced it as adopted.
+            let _ = record_touch("mcp", &repo, "find_related", Some(file_path), &rel_files);
             Ok(text_result(
-                json!({"results":index.find_related(resolution.chunk, top_k.max(1)), "repo_resolved":repo}),
+                json!({"results":rel, "repo_resolved":repo}),
             ))
         }
         "deps" | "impact" => {
@@ -457,12 +464,30 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .context("file_path is required")?;
             let index = state.index(&repo, state.content_scope)?;
             if name == "deps" {
+                let deps_node = index.graph().deps(file_path);
+                let dependents = index.graph().dependents(file_path);
+                let dep_files: Vec<&str> = deps_node
+                    .map(|n| n.depends_on.iter().map(|s| s.as_str()).collect())
+                    .unwrap_or_default();
+                let mut touched: Vec<&str> = vec![file_path];
+                touched.extend(dep_files.iter().copied());
+                touched.extend(dependents.iter().copied());
+                let _ = record_touch("mcp", &repo, "deps", Some(file_path), &touched);
                 Ok(text_result(
-                    json!({"file_path":file_path,"deps":index.graph().deps(file_path),"dependents":index.graph().dependents(file_path),"repo_resolved":repo}),
+                    json!({"file_path":file_path,"deps":deps_node,"dependents":dependents,"repo_resolved":repo}),
                 ))
             } else {
+                let affected = index.graph().impact(file_path);
+                let aff_strs: Vec<&str> = affected.iter().map(|s| s.as_str()).collect();
+                let _ = record_touch(
+                    "mcp",
+                    &repo,
+                    "impact",
+                    Some(file_path),
+                    &{ let mut v: Vec<&str> = vec![file_path]; v.extend(aff_strs); v },
+                );
                 Ok(text_result(
-                    json!({"file_path":file_path,"affected":index.graph().impact(file_path),"repo_resolved":repo}),
+                    json!({"file_path":file_path,"affected":affected,"repo_resolved":repo}),
                 ))
             }
         }
@@ -492,16 +517,31 @@ pub fn serve_stdio(
     // Keep local telemetry from changing the repository root directory mtime
     // after the first index stamp is captured.
     let _ = std::fs::create_dir_all(".semble");
-    // One session id per server process: all searches + feedback from one
-    // agent session chain together in telemetry for offline analysis.
-    crate::telemetry::set_telemetry_session(&format!(
-        "mcp-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
+    // One session id per server process so all searches + feedback from one
+    // agent session chain together for offline analysis. Prefer pi's own
+    // session identity (PI_SESSION_FILE) when present: that ties every
+    // semble call across a single pi conversation to one id, and survives an
+    // MCP server restart within the same session. Fall back to a process-
+    // scoped id otherwise (standalone `semble_rs mcp`).
+    let session_id = std::env::var("PI_SESSION_FILE")
+        .ok()
+        .and_then(|p| {
+            std::path::Path::new(&p)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(|s| format!("pi-{s}"))
+        })
+        .unwrap_or_else(|| {
+            format!(
+                "mcp-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            )
+        });
+    crate::telemetry::set_telemetry_session(&session_id);
     let stdin = io::stdin();
     let mut stdout = io::BufWriter::new(io::stdout());
     let mut state = ServerState::new(model, content_scope, default_path);

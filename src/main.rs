@@ -737,7 +737,7 @@ fn main() {
                 line_budget.unwrap_or(0),
             );
             let _ = record_search(
-                "cli",
+                "cli-bench",
                 &path,
                 &query,
                 top_k,

@@ -44,6 +44,27 @@ struct FeedbackRecord<'a> {
     note: Option<&'a str>,
 }
 
+/// Adoption-proxy event: a non-search tool call exposes which files the agent
+/// reached for *after* a search. `record_search` cannot know at write time
+/// whether its result is later used, so adoption is captured as a forward event
+/// and joined offline: a prior search is "adopted" when a later touch's
+/// `files`/`anchor` intersects its top files. `anchor` is the explicit
+/// file_path argument (find_related/deps/impact) or symbol (navigate) the agent
+/// supplied - the strongest adoption signal (it names a prior result directly).
+#[derive(Debug, Serialize)]
+struct TouchRecord<'a> {
+    kind: &'static str,
+    id: String,
+    #[serde(default)]
+    session: String,
+    ts: String,
+    source: &'a str,
+    repo: &'a str,
+    tool: &'a str,
+    anchor: Option<&'a str>,
+    files: Vec<&'a str>,
+}
+
 static TELEMETRY_SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Tag every record written by this process with one session id, so
@@ -85,9 +106,18 @@ fn append_json<T: Serialize>(record: &T) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    // Serialize to one buffer and issue a SINGLE write_all. serde_json's
+    // to_writer performs many small writes, and `to_writer` + a separate
+    // newline is non-atomic across processes: concurrent MCP servers / cli
+    // appends interleave and corrupt records (observed: ~2% doubled-char
+    // lines under parallel bench). O_APPEND makes one write atomic up to a
+    // pipe-buffer-ish size; large top-k records may still split, but the
+    // analyzer is tolerant of a dropped line and we never splice two
+    // records into one again.
+    let mut buf = serde_json::to_vec(record)?;
+    buf.push(b'\n');
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    serde_json::to_writer(&mut file, record)?;
-    file.write_all(b"\n")?;
+    file.write_all(&buf)?;
     Ok(())
 }
 
@@ -143,12 +173,91 @@ pub fn record_feedback(record_id: &str, rating: i8, note: Option<&str>) -> anyho
     })
 }
 
+/// Append an adoption-proxy touch event for a non-search tool call. Dedups
+/// `files` (a call returning 20 chunks of 3 files is 3 touched files, not 20)
+/// and returns the event id so a caller can link it to a search record_id.
+pub fn record_touch(
+    source: &str,
+    repo: &str,
+    tool: &str,
+    anchor: Option<&str>,
+    files: &[&str],
+) -> Option<String> {
+    if !enabled() {
+        return None;
+    }
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut unique_files: Vec<&str> = Vec::new();
+    for f in files {
+        if seen.insert(*f) {
+            unique_files.push(*f);
+        }
+    }
+    let id = format!(
+        "touch-{}-{}",
+        Utc::now().timestamp_millis(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    );
+    let record = TouchRecord {
+        kind: "touch",
+        id: id.clone(),
+        session: telemetry_session(),
+        ts: Utc::now().to_rfc3339(),
+        source,
+        repo,
+        tool,
+        anchor,
+        files: unique_files,
+    };
+    append_json(&record).ok().map(|_| id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Mutex, OnceLock};
 
     static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    #[test]
+    fn touch_event_dedups_files_and_records_anchor() {
+        let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "semble-telemetry-touch-{}-{}.jsonl",
+            std::process::id(),
+            NEXT_ID.load(Ordering::Relaxed)
+        ));
+        let prev_path = std::env::var_os("SEMBLE_TELEMETRY_PATH");
+        let prev_en = std::env::var_os("SEMBLE_TELEMETRY");
+        std::env::set_var("SEMBLE_TELEMETRY_PATH", &path);
+        std::env::remove_var("SEMBLE_TELEMETRY");
+
+        let id = record_touch(
+            "mcp",
+            "/repo",
+            "impact",
+            Some("src/a.rs"),
+            &["src/a.rs", "src/b.rs", "src/a.rs"],
+        );
+        assert!(id.is_some(), "record_touch returns an event id");
+        let line = fs::read_to_string(&path).expect("read touch");
+        let value: serde_json::Value = serde_json::from_str(line.trim()).expect("valid JSON");
+        assert_eq!(value["kind"], "touch");
+        assert_eq!(value["tool"], "impact");
+        assert_eq!(value["anchor"], "src/a.rs");
+        // de-dup: 3 inputs with a repeat -> 2 unique files
+        assert_eq!(value["files"].as_array().unwrap().len(), 2);
+
+        match prev_path {
+            Some(v) => std::env::set_var("SEMBLE_TELEMETRY_PATH", v),
+            None => std::env::remove_var("SEMBLE_TELEMETRY_PATH"),
+        }
+        match prev_en {
+            Some(v) => std::env::set_var("SEMBLE_TELEMETRY", v),
+            None => std::env::remove_var("SEMBLE_TELEMETRY"),
+        }
+        let _ = fs::remove_file(path);
+    }
 
     #[test]
     fn feedback_rejects_out_of_range_rating() {
