@@ -186,10 +186,15 @@ fn cjk_filename_alias_entry(
         .map(|(m, s, e)| (*m, *s, *e))
 }
 
+/// Damping constant for reciprocal-rank fusion: large enough that one extra
+/// vote cannot vault a candidate over a rank gap, small enough that rank 1
+/// still dominates rank 10. Shared by the channel fusion below and by
+/// `fuse_groups`.
+pub(crate) const RRF_K: f64 = 60.0;
+
 /// Reciprocal-rank fusion of already-scored candidate maps (one per query
 /// round). Each map contributes one vote per entry: 1/(60+rank+1).
 fn rrf_merge(maps: &[HashMap<usize, f64>]) -> HashMap<usize, f64> {
-    const RRF_K: f64 = 60.0;
     let mut fused: HashMap<usize, f64> = HashMap::new();
     for m in maps {
         let mut ranked: Vec<(usize, f64)> = m.iter().map(|(&i, &v)| (i, v)).collect();
@@ -702,6 +707,7 @@ pub fn search_bm25(
                 chunk: chunks[idx].clone(),
                 score,
                 match_lines,
+                channels: Some("fts".to_string()),
             }
         })
         .collect();
@@ -734,6 +740,71 @@ pub fn fit_results_to_line_budget(
         }
     }
     kept
+}
+
+/// Reciprocal-rank fusion across query groups, for callers that ran `search`
+/// once per question and want one merged list (`--fuse`).
+///
+/// Raw scores cannot be compared across queries - each group normalised
+/// against its own candidate set - so votes come from rank, in the same
+/// 1/(RRF_K+rank) shape the BM25/vector fusion uses. Duplicate chunks (same
+/// file and line span) collapse and gain from each group that recalled them;
+/// distinct chunks of one file stay separate, since asking several questions
+/// is precisely how an agent reaches the second relevant span in a file.
+/// Scores are re-normalised to (0, 1] so the printed number keeps its usual
+/// meaning.
+pub fn fuse_groups(groups: &[Vec<SearchResult>], top_k: usize) -> Vec<SearchResult> {
+    use std::collections::HashMap;
+
+    let mut fused: HashMap<String, (f64, SearchResult)> = HashMap::new();
+    for group in groups {
+        for (rank, result) in group.iter().enumerate() {
+            let vote = 1.0 / (RRF_K + rank as f64 + 1.0);
+            let entry = fused.entry(result.chunk.location()).or_insert_with(|| {
+                (
+                    0.0,
+                    SearchResult {
+                        channels: None,
+                        ..result.clone()
+                    },
+                )
+            });
+            entry.0 += vote;
+            // Whichever group ranked it highest describes the match best.
+            if result.score > entry.1.score {
+                entry.1.match_lines = result.match_lines.clone();
+                entry.1.channels = result.channels.clone();
+            }
+        }
+    }
+    let mut merged: Vec<SearchResult> = fused
+        .into_values()
+        .map(|(score, mut result)| {
+            result.score = score;
+            result
+        })
+        .collect();
+    // Deterministic tie-break (score desc, then location) so an exactly-tied
+    // pair cannot reorder between runs.
+    merged.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.chunk.location().cmp(&b.chunk.location()))
+    });
+    let (min, max) = merged
+        .iter()
+        .map(|r| r.score)
+        .fold((f64::MAX, f64::MIN), |(mn, mx), s| (mn.min(s), mx.max(s)));
+    if max > min {
+        for r in &mut merged {
+            r.score = (r.score - min) / (max - min);
+        }
+    } else if !merged.is_empty() {
+        merged.iter_mut().for_each(|r| r.score = 1.0);
+    }
+    merged.truncate(top_k.max(1));
+    merged
 }
 
 #[cfg(test)]
@@ -774,7 +845,41 @@ mod tests {
             chunk: Chunk::new("x".into(), format!("f{}.rs", start), start, end, None),
             score: 1.0,
             match_lines: vec![],
+            channels: None,
         }
+    }
+
+    #[test]
+    fn fuse_groups_promotes_chunks_recalled_by_several_groups() {
+        // Each group normalised against its own candidate set, so the raw
+        // scores here are meaningless across groups - only ranks count.
+        let a = vec![budget_chunk(1, 5), budget_chunk(10, 15)];
+        let b = vec![budget_chunk(10, 15), budget_chunk(20, 25)];
+        let fused = fuse_groups(&[a, b], 10);
+        assert_eq!(fused.len(), 3, "shared chunk must collapse, not duplicate");
+        // f10 got a vote from both groups; f1 only from one.
+        assert_eq!(fused[0].chunk.start_line, 10);
+        assert_eq!(fused[0].score, 1.0, "fused scores are re-normalised");
+        assert_eq!(fused[1].chunk.start_line, 1);
+    }
+
+    #[test]
+    fn fuse_groups_keeps_distinct_chunks_of_one_file() {
+        // Multi-query exists to reach the second relevant span in a file, so
+        // per-file aggregation must not swallow it.
+        let a = vec![budget_chunk(1, 5)];
+        let b = vec![budget_chunk(90, 95)];
+        let fused = fuse_groups(&[a, b], 10);
+        assert_eq!(fused.len(), 2);
+    }
+
+    #[test]
+    fn fuse_groups_honours_top_k_and_single_group() {
+        let a = vec![budget_chunk(1, 5), budget_chunk(10, 15), budget_chunk(20, 25)];
+        let fused = fuse_groups(&[a.clone()], 2);
+        assert_eq!(fused.len(), 2);
+        assert_eq!(fused[0].chunk.start_line, 1, "one group keeps its own order");
+        assert_eq!(fused[1].chunk.start_line, 10);
     }
 
     #[test]
@@ -1312,7 +1417,6 @@ pub fn search_hybrid(
     // diagnostic switch; do not enable in production without new evidence.
     let use_rrf = std::env::var("SEMBLE_FUSION").ok().as_deref() == Some("rrf");
     let mut combined: HashMap<usize, f64> = if use_rrf {
-        const RRF_K: f64 = 60.0;
         let mut fused: HashMap<usize, f64> = HashMap::new();
         for (rank, &(idx, _)) in semantic_results.iter().enumerate() {
             *fused.entry(idx).or_insert(0.0) +=
@@ -1710,6 +1814,20 @@ pub fn search_hybrid(
     let ranked = rerank_topk(&combined, chunks, top_k.max(pool_floor), alpha_weight < 1.0, query);
     mark("rerank");
 
+    // zg-style channel provenance: which of the two fusion channels actually
+    // fired for each hit. Computed from the primary-channel maps before
+    // heuristics ran, so multiquery/focused-view bonuses don't inflate it.
+    let channels_of = |idx: usize| -> Option<String> {
+        let sem = semantic_scores.contains_key(&idx);
+        let lex = bm25_scores.contains_key(&idx);
+        match (sem, lex) {
+            (true, true) => Some("fts+vector".to_string()),
+            (true, false) => Some("vector".to_string()),
+            (false, true) => Some("fts".to_string()),
+            (false, false) => None,
+        }
+    };
+
     let mut results: Vec<SearchResult> = ranked
         .into_iter()
         .map(|(idx, score)| {
@@ -1718,6 +1836,7 @@ pub fn search_hybrid(
                 chunk: chunks[idx].clone(),
                 score,
                 match_lines,
+                channels: channels_of(idx),
             }
         })
         .collect();

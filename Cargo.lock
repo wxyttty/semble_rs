@@ -1579,6 +1579,7 @@ dependencies = [
  "criterion",
  "dirs 5.0.1",
  "env_logger",
+ "globset",
  "ignore",
  "libc",
  "log",

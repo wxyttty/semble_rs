@@ -168,6 +168,22 @@ impl ServerState {
     }
 
     fn index(&mut self, repo: &str, content_scope: crate::file_walker::ContentScope) -> Result<&SembleIndex> {
+        let (index, _freshness) = self.index_with(repo, content_scope, false)?;
+        Ok(index)
+    }
+
+    /// Resolve (and cache) the index for one repository, returning the trust
+    /// state of what was handed out alongside it.
+    ///
+    /// `force_fresh` skips the throttle window: an agent that just edited files
+    /// asks for a guaranteed re-check instead of guessing from the previous
+    /// call's timestamp.
+    fn index_with(
+        &mut self,
+        repo: &str,
+        content_scope: crate::file_walker::ContentScope,
+        force_fresh: bool,
+    ) -> Result<(&SembleIndex, crate::types::Freshness)> {
         let cache_key = format!("{repo}\0{content_scope:?}");
         // Stamp validation is throttled: within the window the previous
         // check is trusted, so warm queries skip the per-file stat sweep
@@ -178,13 +194,18 @@ impl ServerState {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(2000);
+        // Two facts decide the label: whether the tree was actually re-checked
+        // for this call, and whether the source can be checked at all.
+        let mut revalidated = false;
         let stale = self.indexes.get(&cache_key).is_some_and(|entry| {
-            let within_window = entry
-                .last_stamp_check
-                .is_some_and(|t| t.elapsed().as_millis() < window_ms as u128);
+            let within_window = !force_fresh
+                && entry
+                    .last_stamp_check
+                    .is_some_and(|t| t.elapsed().as_millis() < window_ms as u128);
             if within_window {
                 return false;
             }
+            revalidated = true;
             entry
                 .stamp
                 .as_ref()
@@ -193,7 +214,9 @@ impl ServerState {
         if stale {
             self.indexes.remove(&cache_key);
         }
+        let mut built_now = false;
         if !self.indexes.contains_key(&cache_key) {
+            built_now = true;
             if is_git_url(repo) && !repo.starts_with("https://") && !repo.starts_with("http://") {
                 anyhow::bail!("only http(s) git URLs are accepted by MCP");
             }
@@ -232,10 +255,30 @@ impl ServerState {
         // Refresh recency for the entry actually being used.
         self.lru.retain(|k| k != &cache_key);
         self.lru.push_back(cache_key.clone());
-        self.indexes
+        let (unverifiable, index_freshness) = self
+            .indexes
             .get(&cache_key)
-            .map(|entry| &entry.index)
-            .context("index disappeared while loading")
+            .map(|entry| (entry.stamp.is_none(), entry.index.freshness()))
+            .unwrap_or_default();
+        let freshness = if unverifiable {
+            // Git-URL sources get no live stamp: the clone stays as first
+            // fetched for the server's lifetime, so no later call can confirm
+            // it. Saying so beats reporting a false `fresh`.
+            crate::types::Freshness::Unverified
+        } else if built_now {
+            index_freshness
+        } else if revalidated {
+            crate::types::Freshness::Fresh
+        } else {
+            crate::types::Freshness::PossiblyStale
+        };
+        Ok((
+            self.indexes
+                .get(&cache_key)
+                .map(|entry| &entry.index)
+                .context("index disappeared while loading")?,
+            freshness,
+        ))
     }
 
     /// Consume the prewarmed encoder when it is ready; otherwise fall back to
@@ -265,17 +308,22 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "search",
-            "description": "Search a local repository or HTTPS git repository. Query guidance: (1) Preserve exact identifiers/function names verbatim. (2) For domain concepts, use the term AS IT APPEARS in the repo - if the codebase comments are Chinese (e.g. 发运单/件数/代发), include the Chinese term literally; do NOT paraphrase domain terms into generic English words (measured: generic English like save/validation/package pulls unrelated symbols and ranks worse than the repo's own Chinese term). (3) Generic English phrasing only helps the semantic channel on pure-concept queries with no repo-specific term. Results are one representative chunk per file. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
+            "description": "Search a local repository or HTTPS git repository. Query guidance: (1) Preserve exact identifiers/function names verbatim. (2) For domain concepts, use the term AS IT APPEARS in the repo - if the codebase comments are Chinese (e.g. 发运单/件数/代发), include the Chinese term literally; do NOT paraphrase domain terms into generic English words (measured: generic English like save/validation/package pulls unrelated symbols and ranks worse than the repo's own Chinese term). (3) Generic English phrasing only helps the semantic channel on pure-concept queries with no repo-specific term. Results are one representative chunk per file: this is a RANKED SAMPLE, not an exhaustive match list - a symbol used in 200 files returns top_k files, and files the index refused (size limit) are invisible. The response carries `freshness` and any `skipped` counts so a miss can be told apart from 'not indexed'; for every occurrence of a literal, config key or regex use the agent's own grep/rg. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
             "inputSchema": {"type":"object", "required":["query"], "properties": {
                 "query":{"type":"string"}, "repo":{"type":"string","description":"optional; omitting it searches the server's default path (--path or cwd)"}, "top_k":{"type":"integer","minimum":1},
                 "content":{"type":"string","enum":["code","docs","all"],"description":"index scope override; default indexes code plus demoted docs/config"},
                 "include_text_files":{"type":"boolean"},
-                "context_lines":{"type":"integer","minimum":0,"maximum":200,"description":"surrounding source lines shown above/below each result chunk; default 6 so a chunk is self-contained (pass 0 for bare chunks)"}
+                "context_lines":{"type":"integer","minimum":0,"maximum":200,"description":"surrounding source lines shown above/below each result chunk; default 6 so a chunk is self-contained (pass 0 for bare chunks)"},
+                "refresh":{"type":"boolean","description":"force a re-check of the working tree before searching, bypassing the warm-cache throttle window; use right after editing files. The response reports the resulting `freshness`"},
+                "globs":{"type":"array","items":{"type":"string"},"description":"query-time path scope, evaluated in order with the last matching rule winning: [\"src/**\",\"!src/generated/**\"]. A pattern without a slash matches the basename at any depth. Re-scoping costs no rebuild - retry with a different scope instead of re-indexing"},
+                "queries":{"type":"array","items":{"type":"string"},"description":"extra query groups to run in this one call (query stays the first group). Without fuse the response returns `groups` instead of `results`, each with its own record_id; with fuse:true the groups merge into one rank-fused `results` list"},
+                "fuse":{"type":"boolean","description":"merge `query` + `queries` into a single ranked list by reciprocal rank fusion. Raw scores are not comparable across queries, so ranks decide"},
+                "langs":{"type":"array","items":{"type":"string"},"description":"restrict to these indexed languages (rust, python, typescript, ...). Files the chunker gave no language to never match"}
             }}
         },
         {
             "name": "navigate",
-            "description": "Exact symbol FACTS over the syntax tree - no embeddings, no ranking noise, matches scored 1.0. Use this INSTEAD OF grep when you need: where a symbol is DEFINED (relation=definition), where it is referenced/assigned (relation=references, whole-word), which code CALLS it (relation=callers), which types implement/extend it (relation=implementations), or which tests cover it (relation=tests). This is the right tool for 'where is X defined/assigned/used' questions and works on any repo regardless of comment language. Note: 'references' finds textual whole-word occurrences including assignment sites, which is how you locate 'where is this field set'.",
+            "description": "Exact symbol FACTS over the syntax tree - no embeddings, no ranking noise, matches scored 1.0. Use this INSTEAD OF grep when you need: where a symbol is DEFINED (relation=definition), where it is referenced/assigned (relation=references, whole-word), which code CALLS it (relation=callers), which types implement/extend it (relation=implementations), or which tests cover it (relation=tests). This is the right tool for 'where is X defined/assigned/used' questions and works on any repo regardless of comment language. Note: 'references' finds textual whole-word occurrences including assignment sites, which is how you locate 'where is this field set'. It is also capped by top_k over indexed chunks, so an exhaustive occurrence audit still belongs to native rg.",
             "inputSchema": {"type":"object", "required":["symbol"], "properties": {
                 "symbol":{"type":"string","description":"exact identifier, e.g. proxyPackageQty"},
                 "relation":{"type":"string","enum":["definition","references","callers","implementations","tests"],"description":"default definition"},
@@ -318,6 +366,40 @@ fn error_response(id: Option<&Value>, message: impl Into<String>) -> Value {
 
 fn text_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":serde_json::to_string(&value).unwrap_or_else(|_| "{}".into())}]})
+}
+
+/// One query group's MCP payload: projected results (with optional
+/// surrounding-source context) plus the telemetry record for that query.
+fn mcp_group_payload(
+    index: &SembleIndex,
+    repo: &str,
+    query: &str,
+    top_k: usize,
+    elapsed_ms: u128,
+    context_lines: usize,
+    results: &[crate::types::SearchResult],
+) -> Value {
+    let record_id = record_search("mcp", repo, query, top_k, elapsed_ms, results);
+    // Context is attached only when requested, so a zero-context response is
+    // byte-identical to the pre-context shape.
+    let json_results = if context_lines > 0 {
+        let mut items: Vec<serde_json::Value> = Vec::with_capacity(results.len());
+        for r in results {
+            let mut v = serde_json::to_value(r).unwrap_or(serde_json::json!(null));
+            if let Some(ctx) =
+                index.read_snippet_context(&r.chunk.file_path, r.chunk.start_line, r.chunk.end_line, context_lines)
+            {
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("context".to_string(), serde_json::json!(ctx));
+                }
+            }
+            items.push(v);
+        }
+        serde_json::json!(items)
+    } else {
+        serde_json::to_value(results).unwrap_or(serde_json::json!([]))
+    };
+    json!({ "record_id": record_id, "query": query, "results": json_results })
 }
 
 fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value> {
@@ -371,47 +453,98 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 // judge without a second call, at ~30% payload growth.
                 .unwrap_or(6);
             let started = Instant::now();
-            let index = state.index(&repo, content_scope)?;
-            let results = crate::search::fit_results_to_line_budget(
-                index.search(
-                    query,
-                    top_k.max(1),
-                    None,
-                    None,
-                    None,
-                ),
-                line_budget.unwrap_or(0),
-            );
+            // An agent that just wrote files can demand a re-check instead of
+            // inheriting the throttle window of the previous call.
+            let force_fresh = args.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+            // Query-time scope: narrowing lives here, not in the index, so an
+            // agent can retry with a different scope without a rebuild.
+            let str_list = |key: &str| -> Vec<String> {
+                args.get(key)
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let scope = crate::scope::QueryScope::new(&str_list("globs"), &str_list("langs"))
+                .map_err(anyhow::Error::msg)?;
+            let scope = (!scope.is_empty()).then_some(scope);
+            let (index, freshness) = state.index_with(&repo, content_scope, force_fresh)?;
+            // Extra query groups reuse the index already resolved here; `query`
+            // stays required so existing callers see no change.
+            let mut all_queries = vec![query.to_string()];
+            for extra in str_list("queries") {
+                if !extra.trim().is_empty() && !all_queries.contains(&extra) {
+                    all_queries.push(extra);
+                }
+            }
+            let fuse = args.get("fuse").and_then(Value::as_bool).unwrap_or(false);
+            let mut groups: Vec<Value> = Vec::new();
+            let mut lists: Vec<Vec<crate::types::SearchResult>> = Vec::new();
+            for q in &all_queries {
+                let group_started = Instant::now();
+                let results = crate::search::fit_results_to_line_budget(
+                    index.search(q, top_k.max(1), None, scope.as_ref()),
+                    line_budget.unwrap_or(0),
+                );
+                let elapsed = group_started.elapsed().as_millis();
+                lists.push(results.clone());
+                groups.push(mcp_group_payload(
+                    index,
+                    &repo,
+                    q,
+                    top_k,
+                    elapsed,
+                    context_lines,
+                    &results,
+                ));
+            }
             // Restore before ANY early-return path can observe the depth knob.
             match prev_max_per_file {
                 Some(v) => std::env::set_var("SEMBLE_COVERAGE_MAX_PER_FILE", v),
                 None => std::env::remove_var("SEMBLE_COVERAGE_MAX_PER_FILE"),
             }
-            let elapsed = started.elapsed().as_millis();
-            let record_id = record_search("mcp", &repo, query, top_k, elapsed, &results);
-            // Optional surrounding-source context, attached only when requested
-            // (skip_serializing_if absent, so no context = response unchanged).
-            let json_results = if context_lines > 0 {
-                let mut items: Vec<serde_json::Value> = Vec::with_capacity(results.len());
-                for r in &results {
-                    let mut v = serde_json::to_value(r).unwrap_or(serde_json::json!(null));
-                    if let Some(ctx) = index.read_snippet_context(
-                        &r.chunk.file_path,
-                        r.chunk.start_line,
-                        r.chunk.end_line,
-                        context_lines,
-                    ) {
-                        if let Some(obj) = v.as_object_mut() {
-                            obj.insert("context".to_string(), serde_json::json!(ctx));
-                        }
-                    }
-                    items.push(v);
-                }
-                serde_json::json!(items)
+            let mut payload = if all_queries.len() == 1 {
+                groups.pop().unwrap_or_else(|| json!({"results": []}))
+            } else if fuse {
+                // Scores are per-group normalised, so the merged list is built
+                // from ranks, not from the raw numbers.
+                let merged = crate::search::fuse_groups(&lists, top_k.max(1));
+                let elapsed = started.elapsed().as_millis();
+                let joined = all_queries.join(" + ");
+                let mut one =
+                    mcp_group_payload(index, &repo, &joined, top_k, elapsed, context_lines, &merged);
+                one["queries"] = json!(all_queries);
+                one
             } else {
-                serde_json::to_value(&results).unwrap_or(serde_json::json!([]))
+                // One entry per group, each with its own record_id. Deliberately
+                // no top-level `results`: duplicating the groups would double
+                // the context an agent paid for.
+                json!({ "groups": groups })
             };
-            let payload = json!({"record_id":record_id,"results":json_results,"repo_resolved":repo});
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("repo_resolved".to_string(), json!(repo));
+                // Stated on every response: a ranked sample whose index may
+                // lag the tree reads differently from a verified one.
+                obj.insert("freshness".to_string(), json!(freshness.as_str()));
+                if let Some(scope) = scope.as_ref() {
+                    let (files, chunks) = index.scope_summary(scope);
+                    obj.insert(
+                        "scope".to_string(),
+                        json!({"rules":scope.describe(),"files":files,"chunks":chunks}),
+                    );
+                }
+                let skipped = index.skipped_files();
+                if !skipped.is_empty() {
+                    obj.insert(
+                        "skipped".to_string(),
+                        json!({"count":skipped.count,"max_bytes":skipped.max_bytes}),
+                    );
+                }
+            }
             Ok(text_result(payload))
         }
         "navigate" => {

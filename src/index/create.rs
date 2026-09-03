@@ -7,12 +7,10 @@ use anyhow::{bail, Context, Result};
 use crate::bm25::Bm25Index;
 use crate::chunking::chunk_source;
 use crate::encoder::StaticEncoder;
-use crate::file_walker::{filter_extensions_scoped, language_for_path, walk_files};
+use crate::file_walker::{filter_extensions_scoped, language_for_path, max_bytes_for_path, walk_files};
 use crate::graph::DependencyGraph;
 use crate::tokens::tokenize;
 use crate::types::Chunk;
-
-const MAX_FILE_BYTES: u64 = 1_000_000;
 
 /// One-line identity header prepended to a chunk's embedding input so the
 /// static model sees its structural role (file path + declared symbol even
@@ -94,7 +92,10 @@ pub(crate) fn process_one_file(
 ) -> Option<FileWork> {
     let io_started = Instant::now();
     let metadata = file_path.metadata().ok()?;
-    if metadata.len() > MAX_FILE_BYTES {
+    // Prose gets a raised cap (see file_walker::max_bytes_for_path); a file
+    // still over its cap is refused silently here, which is why the index
+    // reports the refused count next to its freshness on every search.
+    if metadata.len() > max_bytes_for_path(file_path) {
         return Some(FileWork {
             chunks: Vec::new(),
             node: None,

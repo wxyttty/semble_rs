@@ -2,3 +2,4 @@ target/
 .semble/
 benchmarks
 scripts/parity/*.json
+scripts/eval/cosqa_corpus

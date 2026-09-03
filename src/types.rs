@@ -68,6 +68,56 @@ pub struct SearchResult {
     pub score: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub match_lines: Vec<MatchLine>,
+    /// Retrieval channels that fired for this hit, zg-style: `"fts"`,
+    /// `"vector"`, or `"fts+vector"`. None for single-channel paths that
+    /// never ran the fusion (e.g. find_related) — absence is the signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<String>,
+}
+
+/// Whether the index behind a result set could have seen the current tree.
+/// A ranked miss is only evidence of absence when this says `Fresh`, so every
+/// search response carries it (zg reports freshness on the first line of the
+/// tool output for exactly this reason).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Freshness {
+    /// Stamps were verified against the tree this call - either a warm hit
+    /// with no drift, or a refresh/rebuild that repaired it.
+    #[default]
+    Fresh,
+    /// Served from a warm cache whose stamp check is throttled (MCP keeps one
+    /// index alive across agent calls): edits inside the window are not
+    /// reflected. A repeat call with a forced re-check resolves it.
+    PossiblyStale,
+    /// This source has no live stamp to re-check - an MCP git-URL clone stays
+    /// as first fetched for the server's lifetime.
+    Unverified,
+}
+
+impl Freshness {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Freshness::Fresh => "fresh",
+            Freshness::PossiblyStale => "possibly_stale",
+            Freshness::Unverified => "unverified",
+        }
+    }
+}
+
+/// Files the walker admitted but the indexer refused to read (size cap).
+/// Reported next to freshness so an empty result set can be told apart from a
+/// file that was never indexed.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+pub struct SkippedFiles {
+    pub count: usize,
+    /// Largest refused file, so the caller can judge whether it matters.
+    pub max_bytes: u64,
+}
+
+impl SkippedFiles {
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

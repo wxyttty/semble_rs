@@ -160,11 +160,26 @@ pub fn format_results(header: &str, results: &[SearchResult]) -> String {
     let mut lines = vec![header.to_string(), String::new()];
     for (i, r) in results.iter().enumerate() {
         lines.push(format!(
-            "## {}. {}  [score={:.3}]",
+            "## {}. {}  [score={:.3}]{}",
             i + 1,
             r.chunk.location(),
-            r.score
+            r.score,
+            match (&r.channels, r.chunk.symbols.first()) {
+                (Some(c), _) => format!(" [matchedBy={c}]"),
+                (None, _) => String::new(),
+            }
         ));
+        // zg-style symbol summary: scope chain + declared names when present.
+        if !r.chunk.symbols.is_empty() {
+            let names: Vec<&str> = r.chunk.symbols.iter().take(2).map(|s| s.as_str()).collect();
+            let scope = r
+                .chunk
+                .scope
+                .as_deref()
+                .map(|s| format!("{s} > "))
+                .unwrap_or_default();
+            lines.push(format!("  symbol: {}{}", scope, names.join(", ")));
+        }
         if !r.match_lines.is_empty() {
             for ml in &r.match_lines {
                 lines.push(format!("  L{}: {}", ml.line, ml.content));

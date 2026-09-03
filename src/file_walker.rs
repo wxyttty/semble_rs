@@ -390,6 +390,34 @@ pub fn category_for_path(file_path: &str) -> Option<FileCategory> {
         .map(|(_, ft)| ft.category)
 }
 
+/// Default per-file read cap for everything the indexer touches.
+/// Generated artifacts (bundle JS, machine-written JSON/YAML state) are what
+/// crosses it, and they carry no retrieval value.
+pub const MAX_SOURCE_BYTES: u64 = 1_000_000;
+
+/// Raised cap for prose. A long design doc or merged `CHANGELOG.md` is a
+/// legitimate answer target and used to disappear from the index without a
+/// word; structured config keeps the default cap so `pnpm-lock.yaml`-shaped
+/// files stay out.
+pub const MAX_PROSE_BYTES: u64 = 8_000_000;
+
+/// How many bytes of one file the indexer may read, decided from the same
+/// `file_types` table that admitted it - a hand-copied extension list here
+/// would misclassify whatever the walker legitimately indexes.
+pub fn max_bytes_for_path(path: &Path) -> u64 {
+    if language_for_path(path) == Some("markdown") {
+        MAX_PROSE_BYTES
+    } else {
+        MAX_SOURCE_BYTES
+    }
+}
+
+/// Byte cap for a repository-relative path, for callers holding only the
+/// indexed path string (coverage reporting over file stamps).
+pub fn max_bytes_for_rel_path(file_path: &str) -> u64 {
+    max_bytes_for_path(Path::new(file_path))
+}
+
 pub fn default_ignored_dirs() -> HashSet<String> {
     [
         ".git",
@@ -555,7 +583,14 @@ pub fn is_likely_minified(path: &Path) -> bool {
 /// Exact lockfile names inside the extension allowlist. Lock files are
 /// machine-generated state snapshots with no retrieval value; one
 /// `package-lock.json` can be hundreds of thousands of lines.
-const LOCKFILE_NAMES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json"];
+const LOCKFILE_NAMES: &[&str] = &[
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    // `.yaml` is in the extension allowlist, so this one needs the same
+    // treatment as the `.json` lock files above; `yarn.lock` / `Cargo.lock` /
+    // `uv.lock` never pass the allowlist in the first place.
+    "pnpm-lock.yaml",
+];
 
 const MINIFIED_FILENAME_PATTERNS: &[&str] = &[
     ".min.js",
@@ -601,10 +636,28 @@ mod tests {
     fn detects_lockfiles_inside_allowlist() {
         assert!(is_likely_minified(&PathBuf::from("package-lock.json")));
         assert!(is_likely_minified(&PathBuf::from("npm-shrinkwrap.json")));
+        assert!(is_likely_minified(&PathBuf::from("pnpm-lock.yaml")));
+        assert!(is_likely_minified(&PathBuf::from("sub/pnpm-lock.yaml")));
         // 大小写不敏感（macOS/Windows 文件系统语义对齐）
         assert!(is_likely_minified(&PathBuf::from("PACKAGE-LOCK.JSON")));
         // 普通 .json 配置不受影响
         assert!(!is_likely_minified(&PathBuf::from("tsconfig.json")));
         assert!(!is_likely_minified(&PathBuf::from("package.json")));
+    }
+
+    #[test]
+    fn prose_gets_a_raised_size_cap() {
+        // A merged CHANGELOG or long design doc is an answer target; it used to
+        // vanish under the flat 1 MiB cap.
+        assert_eq!(max_bytes_for_path(&PathBuf::from("CHANGELOG.md")), MAX_PROSE_BYTES);
+        assert_eq!(max_bytes_for_rel_path("docs/design.md"), MAX_PROSE_BYTES);
+        // Structured config keeps the default cap: machine-written state above
+        // it is noise, not prose.
+        assert_eq!(max_bytes_for_rel_path("config.yaml"), MAX_SOURCE_BYTES);
+        assert_eq!(max_bytes_for_rel_path("data.json"), MAX_SOURCE_BYTES);
+        assert_eq!(max_bytes_for_rel_path("src/main.rs"), MAX_SOURCE_BYTES);
+        // Unrecognised extensions fall back to the default, never to 0.
+        assert_eq!(max_bytes_for_rel_path("notes.unknown"), MAX_SOURCE_BYTES);
+        assert!(MAX_PROSE_BYTES > MAX_SOURCE_BYTES);
     }
 }

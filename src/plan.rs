@@ -394,6 +394,7 @@ mod tests {
                 line: 10,
                 content: "pub fn search(query: &str) {}".to_string(),
             }],
+            channels: None,
         }];
 
         let report = build_plan("search flow", ".", 10, &results);
@@ -427,6 +428,7 @@ mod tests {
                 line: 1,
                 content: "\"\"\"Render a video from an EDL.".to_string(),
             }],
+            channels: None,
         }];
 
         let report = build_plan("render video EDL", ".", 3, &results);
@@ -451,6 +453,7 @@ mod tests {
                 ),
                 score: 0.10,
                 match_lines: vec![],
+            channels: None,
             },
             SearchResult {
                 chunk: Chunk::new(
@@ -465,6 +468,7 @@ mod tests {
                     line: 1,
                     content: "\"\"\"Create filmstrip waveform timeline image.\"\"\"".to_string(),
                 }],
+                channels: None,
             },
         ];
 

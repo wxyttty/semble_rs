@@ -10,6 +10,7 @@ pub mod mcp;
 pub mod outline;
 pub mod plan;
 pub mod ranking;
+pub mod scope;
 pub mod search;
 pub mod stats;
 pub mod telemetry;

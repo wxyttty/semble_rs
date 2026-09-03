@@ -14,7 +14,7 @@ use semble::plan::{build_plan, print_plan};
 use semble::stats::format_savings_report;
 use semble::telemetry::record_search;
 use semble::tree::{render as render_tree, TreeOptions};
-use semble::types::SearchResult;
+use semble::types::{Freshness, SearchResult, SkippedFiles};
 use semble::utils::{file_chunk_ranges, format_results, is_git_url, resolve_chunk_detailed};
 
 #[derive(Parser)]
@@ -116,6 +116,22 @@ enum Commands {
         /// Group results by directory + cap match lines at 3 per chunk
         #[arg(long)]
         group: bool,
+        /// Fuse repeated queries into one ranked list (reciprocal-rank) instead
+        /// of printing one group per query
+        #[arg(long)]
+        fuse: bool,
+        /// Extra query group to run in the same index/scope. Repeatable; groups
+        /// print separately unless --fuse merges them.
+        #[arg(long = "also")]
+        also: Vec<String>,
+        /// Restrict this query to paths matching a glob. Repeatable; a leading
+        /// `!` excludes; the last matching rule wins (same rules as `rg --glob`).
+        #[arg(long = "glob")]
+        globs: Vec<String>,
+        /// Restrict this query to these languages (comma-separated),
+        /// e.g. rust,python. Narrows results, never rebuilds the index.
+        #[arg(long, value_delimiter = ',')]
+        lang: Option<Vec<String>>,
         /// Embedding model (HF repo id or local path).
         /// Overrides SEMBLE_MODEL_PATH; default: minishlab/potion-code-16M-v2.
         #[arg(long)]
@@ -229,6 +245,20 @@ enum Commands {
         /// Show usage breakdown by call type
         #[arg(long)]
         verbose: bool,
+    },
+    /// Show index cache health for a repository (files/chunks/staleness)
+    Status {
+        /// Local path of the indexed repository
+        #[arg(default_value = ".")]
+        path: String,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+        /// Exit non-zero unless an index exists for this path and shows no
+        /// drift. Output is unchanged, so scripts can gate on the status code
+        /// and still read the report.
+        #[arg(long)]
+        check_ready: bool,
     },
     /// Print the codebase file tree (gitignore-aware, no `ls -R` token explosion)
     Tree {
@@ -467,6 +497,23 @@ fn main() {
         Commands::Savings { verbose } => {
             print!("{}", format_savings_report(verbose));
         }
+        Commands::Status {
+            path,
+            json,
+            check_ready,
+        } => {
+            match semble::index::index_status(&path, json) {
+                Ok(ready) => {
+                    if check_ready && !ready {
+                        process::exit(1);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("status error: {e}");
+                    process::exit(1);
+                }
+            }
+        }
         Commands::Deps {
             file_path,
             path,
@@ -596,7 +643,7 @@ fn main() {
                 resolve_scope(&content, include_text_files),
                 model.as_deref(),
             );
-            let results = index.search(task.as_str(), top_k, None, None, None);
+            let results = index.search(task.as_str(), top_k, None, None);
             let report = build_plan(&task, &path, top_k, &results);
 
             if json {
@@ -686,7 +733,7 @@ fn main() {
                 if text.is_empty() {
                     continue;
                 }
-                let results = index.search(text, top_k, None, None, None);
+                let results = index.search(text, top_k, None, None);
                 let docs: Vec<&str> = results.iter().map(|r| r.chunk.file_path.as_str()).collect();
                 let qid = v.get("qid").and_then(|x| x.as_str()).unwrap_or("");
                 let scored: Vec<_> = results
@@ -711,6 +758,8 @@ fn main() {
         }
         Commands::Search {
             query,
+            also,
+            fuse,
             path,
             top_k,
             include_text_files,
@@ -723,67 +772,148 @@ fn main() {
             outline,
             context_lines,
             group,
+            globs,
+            lang,
             model,
         } => {
+            let scope = semble::scope::QueryScope::new(
+                &globs,
+                lang.as_deref().unwrap_or_default(),
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("error: {e}");
+                process::exit(2);
+            });
             let index = build_index_scoped(
                 &path,
                 resolve_scope(&content, include_text_files),
                 model.as_deref(),
             );
 
-            let started = Instant::now();
-            let results = semble::search::fit_results_to_line_budget(
-                index.search(query.as_str(), top_k, None, None, None),
-                line_budget.unwrap_or(0),
-            );
-            let _ = record_search(
-                "cli-bench",
-                &path,
-                &query,
-                top_k,
-                started.elapsed().as_millis(),
-                &results,
-            );
-            let results = project_results(&results, detail.as_deref().unwrap_or("full"));
-            // Optional surrounding-source context: read on demand from disk,
-            // never indexed. Keyed by chunk location for the render helpers.
-            let context_map = if context_lines > 0 {
-                let mut m = std::collections::HashMap::new();
-                for r in &results {
-                    if let Some(text) = index.read_snippet_context(
-                        &r.chunk.file_path,
-                        r.chunk.start_line,
-                        r.chunk.end_line,
-                        context_lines,
-                    ) {
-                        m.insert(r.chunk.location(), text);
+            let scope_ref = (!scope.is_empty()).then_some(&scope);
+            // One search per query. Scores are only comparable inside a single
+            // candidate set, so repeated queries stay separate groups unless
+            // --fuse asks for rank-based fusion across them.
+            let mut groups: Vec<(String, Vec<SearchResult>)> = Vec::new();
+            let mut all_queries = vec![query.clone()];
+            for extra in &also {
+                if !extra.trim().is_empty() && !all_queries.contains(extra) {
+                    all_queries.push(extra.clone());
+                }
+            }
+            for query in &all_queries {
+                let started = Instant::now();
+                let results = semble::search::fit_results_to_line_budget(
+                    index.search(query.as_str(), top_k, None, scope_ref),
+                    line_budget.unwrap_or(0),
+                );
+                let _ = record_search(
+                    "cli-bench",
+                    &path,
+                    query,
+                    top_k,
+                    started.elapsed().as_millis(),
+                    &results,
+                );
+                groups.push((query.clone(), results));
+            }
+            if fuse && groups.len() > 1 {
+                let lists: Vec<Vec<SearchResult>> =
+                    groups.into_iter().map(|(_, results)| results).collect();
+                groups = vec![(
+                    "fused".to_string(),
+                    semble::search::fuse_groups(&lists, top_k),
+                )];
+            }
+            let trust = index_trust_line(index.freshness(), index.skipped_files());
+            // A scope that let no file through makes an empty result set
+            // ambiguous otherwise - "not here" rather than "nowhere".
+            let trust = match scope_ref {
+                Some(scope) => {
+                    let (files, chunks) = index.scope_summary(scope);
+                    format!(
+                        "{trust}; scope {}: {files} files / {chunks} chunks",
+                        scope.describe()
+                    )
+                }
+                None => trust,
+            };
+            let multi = groups.len() > 1;
+            let machine = outline || group || compact || json;
+            if machine {
+                // Machine modes keep stdout byte-stable (pipes, diff-based
+                // evals, `--json` array contract); the trust line goes aside.
+                eprintln!("{trust}");
+            } else {
+                // Stated once for the whole run, not per group.
+                println!("{trust}\n");
+            }
+            for (group_no, (query, group_results)) in groups.iter().enumerate() {
+                let results = project_results(group_results, detail.as_deref().unwrap_or("full"));
+                // Optional surrounding-source context: read on demand from disk,
+                // never indexed. Keyed by chunk location for the render helpers.
+                let context_map = if context_lines > 0 {
+                    let mut m = std::collections::HashMap::new();
+                    for r in &results {
+                        if let Some(text) = index.read_snippet_context(
+                            &r.chunk.file_path,
+                            r.chunk.start_line,
+                            r.chunk.end_line,
+                            context_lines,
+                        ) {
+                            m.insert(r.chunk.location(), text);
+                        }
+                    }
+                    Some(m)
+                } else {
+                    None
+                };
+                if multi {
+                    let label = format!(
+                        "--- group {}: {query:?} ({} results) ---",
+                        group_no + 1,
+                        results.len()
+                    );
+                    // Same stdout/stderr split as the trust line: a JSONL or
+                    // pipe consumer must never see a non-data line.
+                    if machine {
+                        eprintln!("{label}");
+                    } else {
+                        println!("{label}");
                     }
                 }
-                Some(m)
-            } else {
-                None
-            };
-            if outline {
-                print_outline(&results);
-                print_context_appendix(&results, context_map.as_ref());
-            } else if group {
-                print_grouped(&results);
-                print_context_appendix(&results, context_map.as_ref());
-            } else if compact {
-                print_compact(&results);
-                print_context_appendix(&results, context_map.as_ref());
-            } else if json && strip {
-                print_json_stripped(&results);
-            } else if json {
-                print_json(&results);
-            } else if results.is_empty() {
-                println!("No results found.");
-            } else {
-                println!(
-                    "{}",
-                    format_results(&format!("Search results for: {query:?}"), &results)
-                );
-                print_context_appendix(&results, context_map.as_ref());
+                if json && multi {
+                    // JSONL, one object per group: a bare array per group would
+                    // not be stream-parseable. One group keeps the array.
+                    let body = if strip {
+                        stripped_results(&results)
+                    } else {
+                        results.clone()
+                    };
+                    let out = serde_json::json!({ "query": query, "results": body });
+                    println!("{}", serde_json::to_string(&out).unwrap_or_else(|_| "{}".into()));
+                } else if outline {
+                    print_outline(&results);
+                    print_context_appendix(&results, context_map.as_ref());
+                } else if group {
+                    print_grouped(&results);
+                    print_context_appendix(&results, context_map.as_ref());
+                } else if compact {
+                    print_compact(&results);
+                    print_context_appendix(&results, context_map.as_ref());
+                } else if json && strip {
+                    print_json_stripped(&results);
+                } else if json {
+                    print_json(&results);
+                } else if results.is_empty() {
+                    println!("No results found.");
+                } else {
+                    println!(
+                        "{}",
+                        format_results(&format!("Search results for: {query:?}"), &results)
+                    );
+                    print_context_appendix(&results, context_map.as_ref());
+                }
             }
         }
         Commands::FindRelated {
@@ -874,6 +1004,7 @@ fn project_results(results: &[SearchResult], detail: &str) -> Vec<SearchResult> 
         }
         let snippet_end = chunk.end_line;
         kept.push(SearchResult {
+            channels: r.channels.clone(),
             chunk,
             score: r.score,
             match_lines: r
@@ -885,6 +1016,22 @@ fn project_results(results: &[SearchResult], detail: &str) -> Vec<SearchResult> 
         });
     }
     kept
+}
+
+/// One-line index-trust footer for search output. Freshness is always stated;
+/// the refused-file count only appears when the index had a coverage gap. A
+/// ranked sample plus an undeclared gap reads as "this code does not exist",
+/// which is the failure mode worth spending one line to prevent.
+fn index_trust_line(freshness: Freshness, skipped: SkippedFiles) -> String {
+    let mut line = format!("index: {}", freshness.as_str());
+    if !skipped.is_empty() {
+        line.push_str(&format!(
+            "; {} file(s) over size cap not indexed (largest {} KB)",
+            skipped.count,
+            skipped.max_bytes / 1024
+        ));
+    }
+    line
 }
 
 fn print_compact(results: &[SearchResult]) {
@@ -1097,27 +1244,40 @@ fn truncate_line(line: &str, max_len: usize) -> String {
 }
 
 fn print_json_stripped(results: &[SearchResult]) {
-    let stripped: Vec<SearchResult> = results
+    println!(
+        "{}",
+        serde_json::to_string(&stripped_results(results)).unwrap_or_else(|_| "[]".to_string())
+    );
+}
+
+/// Same projection as `--json --strip`, split out so the multi-query JSONL
+/// path can offer identical bodies without duplicating the strip rules.
+fn stripped_results(results: &[SearchResult]) -> Vec<SearchResult> {
+    results
         .iter()
         .map(|r| {
             let lang = r.chunk.language.as_deref();
+            let mut chunk = semble::types::Chunk::new(
+                smart_strip(&r.chunk.content, lang),
+                r.chunk.file_path.clone(),
+                r.chunk.start_line,
+                r.chunk.end_line,
+                r.chunk.language.clone(),
+            );
+            // zg-style symbol summary for agents: keep the declaration names,
+            // their lines and the scope chain (small), drop the bulky
+            // `calls`/`bases` lists.
+            chunk.symbols = r.chunk.symbols.clone();
+            chunk.symbol_lines = r.chunk.symbol_lines.clone();
+            chunk.scope = r.chunk.scope.clone();
             SearchResult {
-                chunk: semble::types::Chunk::new(
-                    smart_strip(&r.chunk.content, lang),
-                    r.chunk.file_path.clone(),
-                    r.chunk.start_line,
-                    r.chunk.end_line,
-                    r.chunk.language.clone(),
-                ),
+                chunk,
                 score: r.score,
                 match_lines: r.match_lines.clone(),
+                channels: r.channels.clone(),
             }
         })
-        .collect();
-    println!(
-        "{}",
-        serde_json::to_string(&stripped).unwrap_or_else(|_| "[]".to_string())
-    );
+        .collect()
 }
 
 fn print_json(results: &[SearchResult]) {

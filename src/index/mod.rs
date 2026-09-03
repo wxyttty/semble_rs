@@ -12,7 +12,7 @@ use crate::graph::DependencyGraph;
 use crate::ranking::paths::{build_path_stats, PathStats};
 use crate::search::search_hybrid;
 use crate::stats::save_search_stats;
-use crate::types::{CallType, Chunk, IndexStats, SearchResult};
+use crate::types::{CallType, Chunk, Freshness, IndexStats, SearchResult, SkippedFiles};
 use create::create_index_from_path;
 
 use std::collections::HashSet;
@@ -44,6 +44,9 @@ pub struct SembleIndex {
     file_stamps: Vec<crate::index::cache::FileStamp>,
     /// Index-time corpus statistics for query-time path scoring.
     path_stats: PathStats,
+    /// Whether this index was verified against the working tree when it was
+    /// loaded. Warm MCP entries can be older than that; see `freshness()`.
+    freshness: Freshness,
 }
 
 impl SembleIndex {
@@ -388,6 +391,14 @@ impl SembleIndex {
 
         let path_stats = build_path_stats(&chunks);
 
+        // The stamp walk is what makes a claim about the tree verifiable: no
+        // stamp list means no later check can prove the index is current.
+        let freshness = if stamp.is_some() {
+            Freshness::Fresh
+        } else {
+            Freshness::Unverified
+        };
+
         Ok(Self {
             encoder,
             bm25_index,
@@ -401,6 +412,7 @@ impl SembleIndex {
             graph,
             cjk_expansion,
             path_stats,
+            freshness,
         })
     }
 
@@ -470,18 +482,34 @@ impl SembleIndex {
         query: &str,
         top_k: usize,
         alpha: Option<f64>,
-        filter_languages: Option<&[String]>,
-        filter_paths: Option<&[String]>,
+        scope: Option<&crate::scope::QueryScope>,
     ) -> Vec<SearchResult> {
         if self.chunks.is_empty() || query.trim().is_empty() {
             return Vec::new();
         }
+        // A scope that matched nothing stays empty: collapsing it to `None`
+        // would silently answer a question about files the caller excluded.
+        let selector = match scope.filter(|s| !s.is_empty()) {
+            Some(scope) => {
+                let ids: Vec<usize> = self
+                    .chunks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| scope.matches_chunk(c))
+                    .map(|(i, _)| i)
+                    .collect();
+                if ids.is_empty() {
+                    return Vec::new();
+                }
+                Some(ids)
+            }
+            None => None,
+        };
         let query = self.expand_cjk_query(query);
         // Query-side spelling correction against the live BM25 vocabulary
         // (natural-language queries only; see correct_spelling).
         let query = crate::search::correct_spelling(&query, &self.bm25_index);
 
-        let selector = self.get_selector(filter_languages, filter_paths);
         let selector_ref = selector.as_deref();
 
         let results = search_hybrid(
@@ -732,6 +760,7 @@ impl SembleIndex {
                 chunk: self.chunks[idx].clone(),
                 score: 1.0,
                 match_lines: Vec::new(),
+                channels: None,
             })
             .collect()
     }
@@ -759,6 +788,7 @@ impl SembleIndex {
                 chunk: self.chunks[idx].clone(),
                 score: (1.0 - dist) as f64,
                 match_lines: vec![],
+                channels: Some("vector".to_string()),
             })
             .collect();
 
@@ -782,6 +812,35 @@ impl SembleIndex {
 
     pub fn chunks(&self) -> &[Chunk] {
         &self.chunks
+    }
+
+    /// Trust state of this index with respect to the working tree, as decided
+    /// when it was loaded. MCP may downgrade it for a throttled warm hit.
+    pub fn freshness(&self) -> Freshness {
+        self.freshness
+    }
+
+    /// Files the walker admitted but the indexer refused to read because of
+    /// the size cap. Derived from the file stamps - every admitted file has a
+    /// stamp whether or not it produced chunks - so it costs no extra IO, just
+    /// one pass. Lazy: callers only pay for it when a header is rendered.
+    pub fn skipped_files(&self) -> SkippedFiles {
+        skipped_from_stamps(&self.file_stamps)
+    }
+
+    /// Files and chunks a scope would let through, for the output footer that
+    /// explains an empty result set. Separate from `search`'s own pass so the
+    /// unscoped path pays nothing.
+    pub fn scope_summary(&self, scope: &crate::scope::QueryScope) -> (usize, usize) {
+        let mut files: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut chunks = 0usize;
+        for chunk in &self.chunks {
+            if scope.matches_chunk(chunk) {
+                chunks += 1;
+                files.insert(&chunk.file_path);
+            }
+        }
+        (files.len(), chunks)
     }
 
     /// Read the source around a chunk's line range, expanding `context_lines`
@@ -830,34 +889,6 @@ impl SembleIndex {
         &self.graph
     }
 
-    fn get_selector(
-        &self,
-        filter_languages: Option<&[String]>,
-        filter_paths: Option<&[String]>,
-    ) -> Option<Vec<usize>> {
-        let mut indices = Vec::new();
-        if let Some(langs) = filter_languages {
-            for lang in langs {
-                if let Some(ids) = self.language_mapping.get(lang) {
-                    indices.extend(ids);
-                }
-            }
-        }
-        if let Some(paths) = filter_paths {
-            for path in paths {
-                if let Some(ids) = self.file_mapping.get(path) {
-                    indices.extend(ids);
-                }
-            }
-        }
-        if indices.is_empty() {
-            None
-        } else {
-            indices.sort();
-            indices.dedup();
-            Some(indices)
-        }
-    }
 }
 
 /// File byte sizes from the already-loaded source stamps (zero I/O), falling
@@ -896,4 +927,199 @@ fn build_mappings(chunks: &[Chunk]) -> (HashMap<String, Vec<usize>>, HashMap<Str
         }
     }
     (file_mapping, language_mapping)
+}
+
+/// See `SembleIndex::skipped_files`. Split out so `index_status` can report
+/// the same number straight from a cached payload's stamps.
+pub(crate) fn skipped_from_stamps(stamps: &[cache::FileStamp]) -> SkippedFiles {
+    let mut out = SkippedFiles::default();
+    for stamp in stamps {
+        let cap = crate::file_walker::max_bytes_for_rel_path(&stamp.relative_path);
+        if stamp.size > cap {
+            out.count += 1;
+            out.max_bytes = out.max_bytes.max(stamp.size);
+        }
+    }
+    out
+}
+
+/// Read-only index health for one repository root (zg-style `status`).
+/// Finds cached payloads whose meta records this root, diffs their file
+/// stamps against the current tree (metadata level, no content re-verify),
+/// and reports coverage plus staleness. Never builds or mutates anything.
+///
+/// Returns whether the root is *ready*: at least one cached index exists for it
+/// and that index shows no drift against the current tree. Callers turn the
+/// flag into a script gate (`status --check-ready` exits non-zero) without
+/// having to parse the human-readable report.
+pub fn index_status(root: &str, json: bool) -> anyhow::Result<bool> {
+    use crate::index::cache::{cache_dir, load, source_stamp};
+
+    let root_canon = std::path::Path::new(root)
+        .canonicalize()
+        .unwrap_or_else(|_| std::path::Path::new(root).to_path_buf());
+    let root_str = root_canon.to_string_lossy().into_owned();
+
+    let dir = cache_dir();
+    let mut entries: Vec<(std::path::PathBuf, cache::CachedIndex)> = Vec::new();
+    if dir.exists() {
+        for entry in std::fs::read_dir(&dir)?.filter_map(|e| e.ok()) {
+            let p = entry.path();
+            if p.extension().is_some_and(|x| x == "bin") {
+                let meta = p.with_extension("meta.json");
+                if let Ok(bytes) = std::fs::read(&meta) {
+                    if let Ok(m) = serde_json::from_slice::<cache::CacheEntryMeta>(&bytes) {
+                        if m.root == root_str || m.root == root {
+                            if let Some(payload) = load(&p) {
+                                entries.push((p, payload));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // newest payload first
+    entries.sort_by_key(|(p, _)| {
+        std::cmp::Reverse(
+            std::fs::metadata(p)
+                .and_then(|m| m.modified())
+                .ok()
+                .map(|t| t.elapsed().map(|e| e.as_secs()).unwrap_or(0))
+                .unwrap_or(0),
+        )
+    });
+
+    if !json {
+        if entries.is_empty() {
+            println!("no index cache found for {root_str}");
+            return Ok(false);
+        }
+        println!("root: {root_str}");
+    }
+    let mut ready = false;
+    let mut report: Vec<serde_json::Value> = Vec::new();
+    for (p, payload) in &entries {
+        // Diff against the current tree at metadata level. The scope string
+        // round-trips through content_scope_tag's vocabulary.
+        let scope = match payload.content_scope.as_str() {
+            "code" => crate::file_walker::ContentScope::Code,
+            "docs" => crate::file_walker::ContentScope::Docs,
+            _ => crate::file_walker::ContentScope::All,
+        };
+        let current = source_stamp(&root_canon, None, None, scope)
+            .unwrap_or_default();
+        let diff = crate::index::create::diff_file_stamps(&payload.files, &current);
+        let stale = diff.added.len() + diff.modified.len() + diff.removed.len();
+        ready |= stale == 0;
+        let skipped = skipped_from_stamps(&payload.files);
+        let age_days = std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map(|e| e.as_secs() / 86400)
+            .unwrap_or(0);
+        if json {
+            report.push(serde_json::json!({
+                "cache_file": p.display().to_string(),
+                "model_id": payload.model_id,
+                "content_scope": payload.content_scope,
+                "indexed_files": payload.files.len(),
+                "total_chunks": payload.chunks.len(),
+                "embedding_dim": payload.embedding_dim,
+                "age_days": age_days,
+                "fresh": stale == 0,
+                // Coverage the index itself cannot see: admitted, then refused.
+                "skipped_oversized": skipped.count,
+                "skipped_max_bytes": skipped.max_bytes,
+                "stale": {
+                    "added": diff.added.len(),
+                    "modified": diff.modified.len(),
+                    "removed": diff.removed.len(),
+                    "total": stale,
+                },
+            }));
+        } else {
+            println!(
+                "  model={} scope={} files={} chunks={} dim={} age={}d{}{}",
+                payload.model_id,
+                payload.content_scope,
+                payload.files.len(),
+                payload.chunks.len(),
+                payload.embedding_dim,
+                age_days,
+                if skipped.is_empty() {
+                    String::new()
+                } else {
+                    format!("  skipped={}", skipped.count)
+                },
+                if stale == 0 {
+                    "  ✓ fresh".to_string()
+                } else {
+                    format!(
+                        "  ⚠ stale: +{} ~{} -{} (run semble search to refresh)",
+                        diff.added.len(),
+                        diff.modified.len(),
+                        diff.removed.len()
+                    )
+                }
+            );
+        }
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "root": root_str,
+                "ready": ready,
+                "indexes": report,
+            }))
+            .unwrap_or_else(|_| "{}".to_string())
+        );
+    }
+    Ok(ready)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skipped_from_stamps;
+    use crate::file_walker::{MAX_PROSE_BYTES, MAX_SOURCE_BYTES};
+    use crate::index::cache::FileStamp;
+
+    fn stamp(path: &str, size: u64) -> FileStamp {
+        FileStamp {
+            relative_path: path.into(),
+            size,
+            modified_nanos: 0,
+            content_hash: None,
+        }
+    }
+
+    #[test]
+    fn coverage_counts_only_refused_files() {
+        // A 2 MiB CHANGELOG now fits under the prose cap; a 2 MiB config does
+        // not, so only the latter is a coverage gap.
+        let skipped = skipped_from_stamps(&[
+            stamp("docs/CHANGELOG.md", MAX_PROSE_BYTES - 1),
+            stamp("config/data.json", MAX_SOURCE_BYTES + 1),
+            stamp("src/main.rs", MAX_SOURCE_BYTES + 1),
+            stamp("src/lib.rs", 10),
+        ]);
+        assert_eq!(skipped.count, 2);
+        assert_eq!(skipped.max_bytes, MAX_SOURCE_BYTES + 1);
+        assert!(!skipped.is_empty());
+    }
+
+    #[test]
+    fn full_prose_example_stays_in_the_gap() {
+        let skipped = skipped_from_stamps(&[stamp("big.md", MAX_PROSE_BYTES + 1)]);
+        assert_eq!(skipped.count, 1);
+        assert_eq!(skipped.max_bytes, MAX_PROSE_BYTES + 1);
+    }
+
+    #[test]
+    fn clean_tree_reports_no_gap() {
+        assert!(skipped_from_stamps(&[stamp("src/main.rs", 100)]).is_empty());
+        assert!(skipped_from_stamps(&[]).is_empty());
+    }
 }

@@ -29,7 +29,11 @@ use crate::types::Chunk;
 // into the cache key; cached rows from prior input shapes are dropped.
 // v14: Chunk.scope field added (enclosing-container chain for the embedding
 // header v2). Payload structure changes, so old caches are dropped.
-pub(crate) const CACHE_VERSION: u32 = 14;
+// v15: prose files index up to MAX_PROSE_BYTES instead of the flat 1 MiB cap,
+// so large Markdown documents now contribute chunks. Stamps are unchanged by
+// that, meaning a v14 payload would keep claiming to cover a tree it never
+// read - rebuild rather than trust it.
+pub(crate) const CACHE_VERSION: u32 = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -307,7 +311,7 @@ pub(crate) fn verify_dirty_by_content(
     backfilled
 }
 
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("SEMBLE_RS_CACHE_LOCATION") {
         return PathBuf::from(path);
     }
@@ -382,7 +386,7 @@ pub(crate) struct CacheEntryMeta {
     pub root: String,
 }
 
-fn meta_path(path: &Path) -> PathBuf {
+pub(crate) fn meta_path(path: &Path) -> PathBuf {
     path.with_extension("meta.json")
 }
 

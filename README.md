@@ -1,6 +1,6 @@
 <!-- Keywords: code search, semantic code search, AI agent, LLM, BM25, embeddings, tree-sitter, AST, dependency graph, impact analysis, Rust, CLI, Claude Code, Codex, Cursor, grep replacement, token reduction, potion-code, model2vec, hybrid search, RRF, build output digest, CI log compression, korean code search, 한글 코드 검색 -->
 
-<h2 align="center"> semble_rs<br/> Fast and Accurate Code Search for Agents — in Rust<br/> <sub>Replaces grep / cat / read / ls and compresses build & CI output. Up to <b>-99%</b> tokens.</sub> </h2>
+<h2 align="center"> semble_rs<br/> Fast and Accurate Code Search for Agents — in Rust<br/> <sub>Replaces grep / cat / read / ls for code discovery, and compresses build & CI output. Up to <b>-99%</b> tokens.</sub> </h2>
 
 <div align="center">
 
@@ -41,6 +41,7 @@ For agent integration (Claude Code, Codex, Cursor), see [Agent integration](#age
 - **Fast**: indexes the local repo (22 files) in \~150 ms, \~10 s on 1,600 files. Static embedder — no transformer forward pass at query time.
 - **Token-efficient**: `tree` collapses `ls -R` by **4×–747×**; `--outline` is **-47%** vs full output; `digest` reaches **-98.9%** on real GitHub Actions logs.
 - **Hybrid retrieval**: BM25 + Model2Vec embeddings are min-max fused, then reranked with definition, path, file-level evidence, and noise signals.
+- **Self-reporting index**: every search states its freshness and any file it refused to read, `status --check-ready` turns that into an exit code for CI, and MCP accepts `refresh: true` after edits.
 - **MCP + warm cache**: `semble_rs mcp` keeps indexes in memory across agent searches; repeated queries avoid model and repository reloads.
 - **Local telemetry**: searches and optional 0-5 agent feedback are appended to `.semble/telemetry.jsonl`; nothing is uploaded.
 - **Dependency graph**: `deps` / `impact` show what a file imports, defines, and what changes if you touch it. Optional Graphviz `--dot` output.
@@ -68,6 +69,53 @@ semble_rs search "save model" https://github.com/MinishLab/model2vec   # git URL
 | `--json` | Chunk bodies (raw) | +900% | Tooling / pipeline integration |
 
 **Recommended:** `--outline` to overview → `--compact` to narrow → `--json --strip` only if the chunk body itself is needed.
+
+### Scoping and multi-query
+
+Narrowing is query-time, so it never costs a rebuild — retry with a different scope instead of re-indexing:
+
+```bash
+semble_rs search "retry policy" . --glob 'src/**' --glob '!src/generated/**'   # ordered, last match wins, `!` excludes
+semble_rs search "retry policy" . --lang rust,python                          # restrict to indexed languages
+semble_rs search "save model" --also "ForbiddenError" --also "where credentials are validated" .   # three groups, one run
+semble_rs search "save model" --also "ForbiddenError" . --fuse                # merge them by reciprocal rank
+```
+
+Glob rules follow `rg --glob`: a pattern without a slash matches the basename at any depth, and once any positive rule is given the default flips to "excluded". `--lang` excludes files the chunker gave no language to. Repeated queries share one warm index — the point is fewer tool calls, not just fewer keystrokes; without `--fuse` each group prints under a `--- group N ---` header (`--json` emits one JSON object per line instead).
+
+### Coverage: ranked sample, not exhaustive
+
+`search`, `find-related` and `navigate` return a **ranked sample**: top-k chunks, one representative chunk per file. That is what makes the output small enough to keep in a context window — and what makes it the wrong tool for an audit. A symbol used in 200 files returns `--top-k` files, never 200.
+
+| You need | Route | Coverage |
+| --- | --- | --- |
+| What implements a concept, where a feature lives, cross-file context | `search` (BM25 + vector) | ranked sample |
+| Symbol facts — who defines / references / calls it | `navigate` | ranked sample, exact whole-word matches |
+| **Every** occurrence of a literal, config key or regex | native `rg` / `grep` | exhaustive |
+| Files and line ranges, import graph, blast radius | `tree`, `deps`, `impact` | exhaustive over the index |
+
+A ranked miss is not proof of absence, so every search states its own limits. The default output carries an `index:` line, `--compact` / `--outline` / `--group` / `--json` send the same line to stderr to keep stdout byte-stable, and the MCP `search` response returns `freshness` (`fresh` / `possibly_stale` / `unverified`) plus a `skipped` object:
+
+```text
+index: possibly_stale; 2 file(s) over size cap not indexed (largest 2048 KB)
+```
+
+`possibly_stale` means a warm MCP entry was served inside the 2 s stamp-check window — pass `refresh: true` to force a re-check right after editing files. `unverified` marks a source the server cannot re-check (a git-URL clone stays as first fetched).
+
+### `status` — what the index can see
+
+```bash
+semble_rs status .                    # one line per cached index
+semble_rs status . --check-ready      # exit 1 unless an index exists with no drift
+```
+
+```text
+root: /home/me/project
+  model=minishlab/potion-code-16M-v2 scope=all files=1622 chunks=9841 dim=384 age=0d  skipped=2  ✓ fresh
+  model=minishlab/potion-code-16M-v2 scope=code files=1490 chunks=9102 dim=384 age=1d  ⚠ stale: +3 ~1 -0 (run semble search to refresh)
+```
+
+`--check-ready` leaves the output untouched and only sets the exit code: *ready* means at least one cached index for that path exists and shows no drift against the tree. Use it as a CI gate, or as the single command to run before trusting a search miss. `skipped=N` is the coverage gap — files the walker admitted and the indexer refused for size (1 MiB for code and structured config, 8 MiB for Markdown, against a flat 1 MiB before).
 
 ### `find-related`
 
@@ -177,10 +225,12 @@ semble_rs encode "x" --model minishlab/potion-multilingual-128M
 
 Append a snippet like the following to your project-root `CLAUDE.md` or `AGENTS.md`. It works for Claude Code, Codex, Cursor (`.cursorrules`), Aider, and OpenHands.
 
+`semble_rs` covers discovery; `rg` still owns exhaustive lookup. When a task needs *every* occurrence, a literal string, or a regex audit, native `rg` / `grep` is correct — the commands below return a ranked sample (see [Coverage](#coverage-ranked-sample-not-exhaustive)).
+
 ```markdown
 ## Code search and exploration
 
-Use `semble_rs` instead of `ls -R`, `grep`, `cat`:
+Use `semble_rs` instead of `ls -R`, and instead of `grep` + `cat` when you are looking for *what implements something*:
 
 ​```bash
 semble_rs tree . --symbols                         # codebase map (cheap)
@@ -188,6 +238,9 @@ semble_rs search "<feature or symbol>" . --outline # pass 1
 semble_rs search "<feature or symbol>" . --compact # pass 2
 semble_rs deps   <file> .                          # what file imports / defines
 semble_rs impact <file> .                          # files affected by changes
+semble_rs status . --check-ready                   # index ready? non-zero exit = stale
+# search / navigate return a ranked sample, not every match: for every
+# occurrence of a literal, a config key, or a regex audit, use native rg
 ​```
 
 Compress noisy command output before reading it:
@@ -271,6 +324,11 @@ After fusion, results are reranked with code-aware signals:
 The embedder is fully static (vocab embedding lookup → mean pool → SIF weighting → L2 normalize). All of this runs in milliseconds on CPU.
 
 ## Benchmarks
+
+Retrieval quality and token footprint are below. Any **end-to-end agent run**
+(A/B with the tool off/on) must follow
+[`benchmarks/PROTOCOL.md`](benchmarks/PROTOCOL.md) — paired configuration,
+four metrics, and the six pitfalls that make such numbers meaningless.
 
 ### Retrieval quality — 100-query benchmark (this repo)
 
