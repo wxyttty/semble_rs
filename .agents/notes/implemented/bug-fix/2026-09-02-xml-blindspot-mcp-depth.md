@@ -92,4 +92,42 @@ Status: implemented
 - E2E MCP stdio：tools/list 含 navigate；jcfx 真仓 navigate
   `references proxyPackageQty`=12、`references setProxyPackageQty`=1
   （DemoBookServiceImpl:297）。
-- reg121：`results/xml_scope_plus_mcp_depth.json` vs baseline 逐位一致。
+- reg121：`results/xml_scope_plus_mcp_depth.json` 与
+  `results/ignored_dirs_extended.json` 均与 baseline 逐位一致。
+
+## OCE 吸收清单（本轮及后续）
+
+逐项对照 OCE 源码后，**已吸收**：
+
+- **忽略目录清单扩充**（file_walker.rs `default_ignored_dirs`）：从 OCE
+  `source_filter.py::IGNORED_DIRECTORY_NAMES` 吸收 vendor/generated/
+  coverage/bower_components/site-packages/.gradle/.idea/.vscode/.turbo/
+  .nuxt/.output/.svelte-kit（全为非源码目录）；加上 target（Java 构建）。
+  早期已吸收 NUL 二进制检查。reg121 逐位不变。
+- **XML 索引**：OCE 侧 source_filter 不排除 .xml（黑名单制），是它
+  SQL 层可召回的原因之一；semblo 白名单制已补齐。
+
+**评估后不吸收**（附原因）：
+
+- **LLM rerank / intent 分类 / query rewrite**：与 host agent（pi 本身是
+  LLM）职能重叠，MCP 里重复收费；且真实会话证明 agent 会自己分解查询。
+- **checkpoint/working-set 模型**：面向 HTTP 多客户端共享索引设计；
+  semblo 本地单会话直接扫盘 + content-hash 增量，无此需求。
+- **formatted_retrieval 大块装配（32k 预算）**：两种形态取舍——OCE
+  少调用大装配，semblo 多调用小注入。本轮 MCP 深度模式已取其长
+  （每文件 2 块）而不取其重（32k 预算）。
+- **per-stage 阶段耗时入遥测**（RetrievalAudit.stages）：有价值但
+  semblo 已有 SEMBLE_RS_TIMING stderr；入 jsonl 待真实数据需要时再加。
+- **凭据热重载 / admin 面 / Redis 队列**：服务态专属，单体工具无意义。
+
+## 已知边界（未修，附探针证据）
+
+**zh 自然问句 vs "复述问句的注释文件"**：构造探针（OtherService.java
+注释里逐字重复问句 30 遍 + 含答案的 mapper XML）下，问句原文文件
+BM25 近满分（1.0），XML（注释含 三明代发件数/零头包 字面量）被
+MIN_SCORE_RATIO=0.12 全局截断线滤出结果。根因：zh 查询的语义通道
+（静态英文调优模型对 SQL/XML 内容弱）+ z-score 融合，压过部分重叠的
+BM25 命中。修它需动融合归一化/截断策略，而 reg121 无 zh 基准可守门，
+盲改风险大于收益。真实会话未见此形态（run8 最终答案已引用 mapper
+XML），列为观察项；若后续真实 session 复现，再考虑
+"BM25 通道 top-N 豁免全局截断"类修复。

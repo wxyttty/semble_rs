@@ -412,6 +412,21 @@ pub fn default_ignored_dirs() -> HashSet<String> {
         // would duplicate every mapper XML (src copy + build copy).
         "target",
         ".eggs",
+        // Absorbed from OCE source_filter (IGNORED_DIRECTORY_NAMES): the same
+        // dependency/IDE/generated dirs that a self-hosted retrieval service
+        // filters before chunking. All are non-source by construction.
+        "vendor",
+        "generated",
+        "coverage",
+        "bower_components",
+        "site-packages",
+        ".gradle",
+        ".idea",
+        ".vscode",
+        ".turbo",
+        ".nuxt",
+        ".output",
+        ".svelte-kit",
     ]
     .iter()
     .map(|s| s.to_string())
