@@ -30,6 +30,12 @@ Status: implemented
   两处都读此 env），调用后立即恢复——CLI/benchmark 路径不受影响，回归
   门禁逐位不变。每次 search 返回 ~10 条、含每文件第二个非重叠块
   （行区间不重叠，`SEMBLE_COVERAGE_OVERLAP=0.6` 抑制）。
+- **context_lines 深度默认**（mcp.rs）：MCP search 的 context_lines
+  默认 0→6。动机：OCE 的 formatted_retrieval 附全函数体（agent 拿到即用，
+  无需二次 read），semblo chunk 是裁剪窗口——jcfx Q3 会话里 agent 为看
+  调用上下文额外做了 2 次 read。6 行上下文使 chunk 自包含可判定，
+  payload 增幅 ~30%（实测 6 结果 ≈2.4k tok）。工具描述同步更新（默认 6，
+  传 0 关闭）。
 - 查询语言指令修正（同批证据）：`search` description 与 server instructions
   废止"一律英文"，改为**匹配仓库自身词汇**：标识符逐字保留；zh-commented
   仓库必须带原域词（发运单/件数/三明代发——BM25 精确命中注释，实测优于

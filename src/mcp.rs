@@ -270,7 +270,7 @@ fn tool_definitions() -> Value {
                 "query":{"type":"string"}, "repo":{"type":"string","description":"optional; omitting it searches the server's default path (--path or cwd)"}, "top_k":{"type":"integer","minimum":1},
                 "content":{"type":"string","enum":["code","docs","all"],"description":"index scope override; default indexes code plus demoted docs/config"},
                 "include_text_files":{"type":"boolean"},
-                "context_lines":{"type":"integer","minimum":0,"maximum":200,"description":"surrounding source lines to show above/below each result chunk (0 disables)"}
+                "context_lines":{"type":"integer","minimum":0,"maximum":200,"description":"surrounding source lines shown above/below each result chunk; default 6 so a chunk is self-contained (pass 0 for bare chunks)"}
             }}
         },
         {
@@ -362,7 +362,14 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .get("context_lines")
                 .and_then(Value::as_u64)
                 .map(|v| v as usize)
-                .unwrap_or(0);
+                // Depth-mode default: OCE's formatted_retrieval ships full
+                // function bodies so the agent rarely needs a follow-up read;
+                // semble's chunks are trimmed windows, so without surrounding
+                // lines the agent pays an extra read per result (measured:
+                // 2 reads in the jcfx Q3 session just to see call context).
+                // 6 lines above/below makes a chunk self-contained enough to
+                // judge without a second call, at ~30% payload growth.
+                .unwrap_or(6);
             let started = Instant::now();
             let index = state.index(&repo, content_scope)?;
             let results = crate::search::fit_results_to_line_budget(
