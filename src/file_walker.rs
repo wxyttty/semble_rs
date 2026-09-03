@@ -232,6 +232,20 @@ pub fn file_types() -> Vec<(&'static str, FileType)> {
             },
         ),
         (
+            ".xml",
+            // MyBatis mapper XML carries the business SQL layer in Java
+            // repos (42 mapper files in jcfx alone). Without it the search
+            // index is blind to SQL-level filters/aliases - measured as the
+            // #1 cause of multi-retry search loops in real agent sessions
+            // (mirror_flag / proxy_package_qty both hidden in mapper XML).
+            // No tree-sitter grammar registered -> line-fallback chunking,
+            // BM25 matches the Chinese comment/SQL text directly.
+            FileType {
+                language: "xml",
+                category: FileCategory::Code,
+            },
+        ),
+        (
             ".sh",
             FileType {
                 language: "bash",
@@ -394,6 +408,9 @@ pub fn default_ignored_dirs() -> HashSet<String> {
         ".next",
         "dist",
         "build",
+        // Java/Maven build output: with .xml now indexed, target/classes
+        // would duplicate every mapper XML (src copy + build copy).
+        "target",
         ".eggs",
     ]
     .iter()

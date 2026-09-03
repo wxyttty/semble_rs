@@ -265,12 +265,22 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "search",
-            "description": "Search a local repository or HTTPS git repository. ALWAYS write the query in English (even for Chinese codebases/tasks) - the embedding model is English-tuned and Chinese queries measurably rank worse. Preserve exact symbols. Results are one representative chunk per file. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
+            "description": "Search a local repository or HTTPS git repository. Query guidance: (1) Preserve exact identifiers/function names verbatim. (2) For domain concepts, use the term AS IT APPEARS in the repo - if the codebase comments are Chinese (e.g. 发运单/件数/代发), include the Chinese term literally; do NOT paraphrase domain terms into generic English words (measured: generic English like save/validation/package pulls unrelated symbols and ranks worse than the repo's own Chinese term). (3) Generic English phrasing only helps the semantic channel on pure-concept queries with no repo-specific term. Results are one representative chunk per file. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
             "inputSchema": {"type":"object", "required":["query"], "properties": {
                 "query":{"type":"string"}, "repo":{"type":"string","description":"optional; omitting it searches the server's default path (--path or cwd)"}, "top_k":{"type":"integer","minimum":1},
                 "content":{"type":"string","enum":["code","docs","all"],"description":"index scope override; default indexes code plus demoted docs/config"},
                 "include_text_files":{"type":"boolean"},
                 "context_lines":{"type":"integer","minimum":0,"maximum":200,"description":"surrounding source lines to show above/below each result chunk (0 disables)"}
+            }}
+        },
+        {
+            "name": "navigate",
+            "description": "Exact symbol FACTS over the syntax tree - no embeddings, no ranking noise, matches scored 1.0. Use this INSTEAD OF grep when you need: where a symbol is DEFINED (relation=definition), where it is referenced/assigned (relation=references, whole-word), which code CALLS it (relation=callers), which types implement/extend it (relation=implementations), or which tests cover it (relation=tests). This is the right tool for 'where is X defined/assigned/used' questions and works on any repo regardless of comment language. Note: 'references' finds textual whole-word occurrences including assignment sites, which is how you locate 'where is this field set'.",
+            "inputSchema": {"type":"object", "required":["symbol"], "properties": {
+                "symbol":{"type":"string","description":"exact identifier, e.g. proxyPackageQty"},
+                "relation":{"type":"string","enum":["definition","references","callers","implementations","tests"],"description":"default definition"},
+                "top_k":{"type":"integer","minimum":1},
+                "repo":{"type":"string","description":"optional; omitting it searches the server's default path (--path or cwd)"}
             }}
         },
         {
@@ -322,7 +332,17 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .and_then(Value::as_str)
                 .unwrap_or_else(|| state.default_root.as_str())
                 .to_string();
-            let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(5) as usize;
+            let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(10) as usize;
+            // MCP depth mode: agents read the returned snippets directly (they
+            // are the payload, not pointers), so one search should carry the
+            // cross-file coverage the question needs - top-k 10 plus a second
+            // non-overlapping chunk per file (OCE CoverageSelector-style
+            // backfill; CLI/benchmark paths keep max_per_file=1 so ranking
+            // benchmarks are untouched). Set per call via env because both
+            // aggregate_file_scores and rerank_topk read it there; restore
+            // right after so a shared process env never leaks into other calls.
+            let prev_max_per_file = std::env::var("SEMBLE_COVERAGE_MAX_PER_FILE").ok();
+            std::env::set_var("SEMBLE_COVERAGE_MAX_PER_FILE", "2");
             // Per-call override wins; otherwise the server-wide scope applies.
             let content_scope = match args.get("content").and_then(Value::as_str) {
                 Some("code") => crate::file_walker::ContentScope::Code,
@@ -355,6 +375,11 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 ),
                 line_budget.unwrap_or(0),
             );
+            // Restore before ANY early-return path can observe the depth knob.
+            match prev_max_per_file {
+                Some(v) => std::env::set_var("SEMBLE_COVERAGE_MAX_PER_FILE", v),
+                None => std::env::remove_var("SEMBLE_COVERAGE_MAX_PER_FILE"),
+            }
             let elapsed = started.elapsed().as_millis();
             let record_id = record_search("mcp", &repo, query, top_k, elapsed, &results);
             // Optional surrounding-source context, attached only when requested
@@ -573,7 +598,7 @@ pub fn serve_stdio(
                     "protocolVersion":"2024-11-05",
                     "capabilities":{"tools":{}},
                     "serverInfo":{"name":"semble_rs","version":env!("CARGO_PKG_VERSION")},
-                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. IMPORTANT - always write the query in English, even when your task or the codebase comments are in Chinese or another language: the semantic embedding model is tuned for English queries, and Chinese queries measurably rank worse (out-of-domain zh->en measured +40-52pt). Preserve exact symbols (identifiers, function names) verbatim. Workflow: call `search` with a focused English query; each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. Prefer `navigate` for exact symbol facts; use search for natural-language or keyword exploration. For complex questions, issue 2-3 searches with different phrasings (feature terms, error terms, config terms) instead of one overloaded query - each response is fast, and the chains are logged so the best phrasing patterns improve future ranking. When your session targets one repository, start the server with --path and omit `repo` in tool calls; every response carries `repo_resolved` naming the repository actually searched."
+                    "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. QUERY LANGUAGE RULE - match the repo's own vocabulary: (1) Always preserve exact identifiers/function names verbatim. (2) If the codebase comments/docs are Chinese (or any non-English), include the repo's own domain term literally in your query (e.g. 发运单, 件数, 三明代发) - BM25 matches those comments exactly and this measured BETTER than paraphrasing into English. (3) Do NOT paraphrase domain terms into generic English words: generic save/validation/package measured pulling unrelated symbols (ValidationUtils, TenantPackageController) and ranked worse than the repo's own Chinese term. (4) Generic English phrasing only helps the semantic channel for pure-concept queries with no repo-specific term; you may add an English variant alongside, but keep the repo's own term first. Workflow: call `search` for natural-language or keyword exploration; each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. USE `navigate` for exact symbol questions - where is X defined / where is it referenced or assigned (relation=references finds assignment sites) / who calls it / what implements it / which tests cover it; it returns syntax-tree facts (score 1.0), not rankings, and does not need grep. For complex questions, issue 2-3 searches with different phrasings (the repo's own domain terms, error terms, config terms) instead of one overloaded query - each response is fast, and the chains are logged so the best phrasing patterns improve future ranking. When your session targets one repository, start the server with --path and omit `repo` in tool calls; every response carries `repo_resolved` naming the repository actually searched."
                 }),
             ),
             Some("tools/list") => response(id, json!({"tools":tool_definitions()})),
