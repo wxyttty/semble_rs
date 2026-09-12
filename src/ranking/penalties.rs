@@ -353,11 +353,7 @@ pub fn rerank_topk(
     // boost_sibling_chunks lifts those siblings into the pool, so dropping
     // them unconditionally wastes that work — a 3000-line file's second
     // relevant region can otherwise never reach the agent.
-    let max_per_file = std::env::var("SEMBLE_COVERAGE_MAX_PER_FILE")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(1)
-        .max(1);
+    let max_per_file = crate::ranking::coverage_max_per_file();
     let overlap_threshold = std::env::var("SEMBLE_COVERAGE_OVERLAP")
         .ok()
         .and_then(|v| v.parse::<f64>().ok())

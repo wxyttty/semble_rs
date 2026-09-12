@@ -169,11 +169,7 @@ pub fn aggregate_file_scores(
         return HashMap::new();
     }
 
-    let max_per_file = std::env::var("SEMBLE_COVERAGE_MAX_PER_FILE")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(1)
-        .max(1);
+    let max_per_file = crate::ranking::coverage_max_per_file();
 
     let mut by_file: HashMap<&str, Vec<(usize, f64)>> = HashMap::new();
     for (&idx, &score) in scores {

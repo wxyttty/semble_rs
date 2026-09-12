@@ -259,9 +259,11 @@ gh run view <id> --log-failed | semble_rs digest
 Run the stdio MCP server directly:
 
 ```bash
-semble_rs mcp
+semble_rs mcp                      # index the process working directory
+semble_rs mcp --path ./my-project  # default repo + background index prewarm
 semble_rs mcp --include-text-files
 semble_rs mcp --model /path/to/model
+semble_rs mcp --rerank auto        # reranker policy: auto (default) | on | off
 ```
 
 Use the following command/arguments in an MCP client configuration:
@@ -271,22 +273,52 @@ Use the following command/arguments in an MCP client configuration:
   "mcpServers": {
     "semble_rs": {
       "command": "semble_rs",
-      "args": ["mcp"]
+      "args": ["mcp", "--path", "/abs/path/to/repo"]
     }
   }
 }
 ```
 
-The server exposes `search`, `find_related`, `deps`, `impact`, and
-`telemetry_feedback`. It caches each `(repo, include_text_files)` index in the
-server process. In a local smoke test, the first indexed query took 278 ms and
-the second query against the same index took less than 1 ms.
+The server speaks JSON-RPC over stdio, negotiates `2025-06-18` /
+`2025-03-26` / `2024-11-05` protocol versions (newer clients get
+`structuredContent` on every tool result), answers `ping`, and marks all
+read-only tools with the `readOnlyHint` annotation.
 
-The default `potion-code-16M` model is strongest when the search query uses the
-same English identifiers and comments as the repository. When the conversation
-is in Chinese, Korean, or Japanese, agents should first rewrite the intent as a
-short English code-search query while preserving exact symbols. An explicit
-multilingual model can be selected with `--model` or `SEMBLE_MODEL_PATH`.
+**Tools (9):**
+
+| Tool | What it gives the agent |
+| --- | --- |
+| `search` | Hybrid ranked search. Params: `top_k`, `content`, `globs`, `langs`, `queries` + `fuse`, `context_lines`, `line_budget`, `output` (`full`/`compact`/`outline`), `rerank` (`auto`/`on`/`off`), `refresh`. Response carries `freshness`, `skipped`, and a `record_id` |
+| `navigate` | Exact symbol facts (definition / references / callers / implementations / tests) over the syntax tree |
+| `find_related` | Chunks semantically similar to a known `file_path` + `line` |
+| `deps` / `impact` | File dependency + blast-radius facts, flat or as an ASCII tree (`tree: true`, `max_depth`) |
+| `tree` | Token-cheap codebase map (the CLI `tree` command), replaces `ls -R` in sessions |
+| `digest` | Compresses build / test / CI output text in-process (cargo, pytest, tsc, GitHub Actions, ...) — pass raw log output as `text`, get the digest back |
+| `status` | Which indexes the server has resident for a repo: files/chunks/languages/freshness/skipped |
+| `telemetry_feedback` | Rate a prior search via its `record_id` (0–5); stored locally |
+
+Indexes are cached per `(repo, scope)` in the server process, with LRU
+eviction (`SEMBLE_MCP_MAX_INDEXES`) and a throttled stamp check
+(`SEMBLE_STAMP_WINDOW_MS`). With `--path`, the default repository is indexed
+in a background thread at startup, so the first search lands warm.
+
+**Reranker (opt-out):** `--rerank auto` (the default) reranks the top
+candidates of non-CJK queries with the local
+[`lightonai/LateOn-Code-edge`](https://huggingface.co/lightonai/LateOn-Code-edge)
+cross-encoder (17M-param ColBERT-style model, Apache-2.0, downloaded as a
+16 MB int8 ONNX on first use). Measured +8pt-class NDCG@10 on CosQA at
+~80–110 ms per query; CJK queries skip reranking (the model has no CJK
+training and measured negative there). `--rerank off` restores pure
+first-stage ordering; `--rerank on` forces reranking even for CJK queries.
+Set `SEMBLE_RERANK_MODEL=/dir` to point at a local copy of the model.
+
+The default `potion-code-16M-v2` model is strongest on English identifiers and
+comments. For repositories whose comments are Chinese or Korean, measure
+against `minishlab/potion-multilingual-128M` (`--model` or
+`SEMBLE_MODEL_PATH`): on two mixed-language eval sets it improved Chinese
+hit@5 (+8pt) and Korean Recall@1 (0% → 40%) with no English regression.
+Agents should still keep exact repo vocabulary in queries; the reranker makes
+English paraphrases viable but not free.
 
 ### Local telemetry
 

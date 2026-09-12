@@ -30,6 +30,16 @@ struct ServerState {
     /// build so the first tool call does not pay the model-load latency.
     prewarmed: std::sync::Arc<std::sync::Mutex<Option<crate::encoder::StaticEncoder>>>,
     prewarm_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Index built at startup for the implicit root (see `--path`), waiting to
+    /// be adopted by the first matching `index_with` call. Tuple is
+    /// (cache_key, index, stamp) so the slot only serves the exact
+    /// (repo, content_scope) it was built for.
+    prewarmed_index: std::sync::Arc<
+        std::sync::Mutex<Option<(String, SembleIndex, Option<RepoStamp>)>>,
+    >,
+    /// Server-wide reranker policy ("off"|"auto"|"on"); a per-call `rerank`
+    /// argument overrides it for that search only.
+    rerank_mode: String,
 }
 
 struct CacheEntry {
@@ -102,11 +112,13 @@ impl ServerState {
         model: Option<String>,
         content_scope: crate::file_walker::ContentScope,
         default_path: Option<PathBuf>,
+        rerank_mode: String,
     ) -> Self {
         // Implicit-root fallback: literal --path wins, else the process cwd.
         // Captured once at startup so a later chdir cannot silently retarget
         // implicit searches; the resolved value is surfaced in every response.
         let default_root = default_path
+            .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| {
                 std::env::current_dir()
@@ -130,6 +142,55 @@ impl ServerState {
                 done.store(true, std::sync::atomic::Ordering::Release);
             });
         }
+        // Depth mode: agents read the returned snippets directly (they are
+        // the payload, not pointers), so one search should carry the
+        // cross-file coverage the question needs - a second non-overlapping
+        // chunk per file (OCE CoverageSelector-style backfill). CLI and
+        // benchmark paths keep the default 1, so ranking benchmarks are
+        // untouched; this is set once per process instead of per call so no
+        // tool call ever mutates shared state mid-flight.
+        crate::ranking::set_coverage_max_per_file(2);
+        // With an explicit --path, the default repository index is built in
+        // the background while the server loop starts; the first tool call
+        // adopts it instead of paying the cold build (seconds on large repos).
+        let prewarmed_index = std::sync::Arc::new(std::sync::Mutex::new(None));
+        if let Some(root) = default_path.as_ref() {
+            let slot = std::sync::Arc::clone(&prewarmed_index);
+            let encoder_slot = std::sync::Arc::clone(&prewarmed);
+            let done = std::sync::Arc::clone(&prewarm_done);
+            let root = root.to_string_lossy().into_owned();
+            let scope = content_scope;
+            std::thread::spawn(move || {
+                use std::sync::atomic::Ordering;
+                // Wait for the encoder stage; the index build needs it. If a
+                // tool call took the encoder first, the race is lost and the
+                // tool call builds the index itself - abort quietly.
+                loop {
+                    if done.load(Ordering::Acquire) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                let encoder = {
+                    let Ok(mut guard) = encoder_slot.lock() else {
+                        return;
+                    };
+                    match guard.take() {
+                        Some(encoder) => encoder,
+                        None => return,
+                    }
+                };
+                let Ok(index) = SembleIndex::from_path(&root, Some(encoder), None, None, scope)
+                else {
+                    return;
+                };
+                let stamp = RepoStamp::capture(Path::new(&root), &index);
+                let cache_key = format!("{root}\0{scope:?}");
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some((cache_key, index, stamp));
+                }
+            });
+        }
         Self {
             indexes: HashMap::new(),
             lru: std::collections::VecDeque::new(),
@@ -138,6 +199,8 @@ impl ServerState {
             content_scope,
             prewarmed,
             prewarm_done,
+            prewarmed_index,
+            rerank_mode,
         }
     }
 
@@ -228,6 +291,20 @@ impl ServerState {
                 }
             }
             self.evict_lru(&cache_key);
+            // A startup-prewarmed index for this exact (repo, scope) skips
+            // both the encoder handoff and the cold build.
+            if let Some((index, stamp)) = self.take_prewarmed_index(&cache_key) {
+                self.indexes.insert(
+                    cache_key.clone(),
+                    CacheEntry {
+                        index,
+                        stamp,
+                        last_stamp_check: Some(std::time::Instant::now()),
+                    },
+                );
+            }
+        }
+        if built_now && !self.indexes.contains_key(&cache_key) {
             let encoder = Some(self.take_prewarmed().context("failed to load embedding model")?);
             let index = if is_git_url(repo) {
                 SembleIndex::from_git(repo, None, encoder, None, None, content_scope)?
@@ -281,6 +358,24 @@ impl ServerState {
         ))
     }
 
+    /// Consume the prewarmed default-root index when it matches this cache
+    /// key; `None` means the background build has not landed (yet), raced
+    /// away to a tool call, or targets a different (repo, scope).
+    fn take_prewarmed_index(
+        &self,
+        cache_key: &str,
+    ) -> Option<(SembleIndex, Option<RepoStamp>)> {
+        let mut guard = self.prewarmed_index.lock().ok()?;
+        let (key, index, stamp) = guard.take()?;
+        if key == cache_key {
+            Some((index, stamp))
+        } else {
+            // Not ours: put it back so the matching call can still adopt it.
+            *guard = Some((key, index, stamp));
+            None
+        }
+    }
+
     /// Consume the prewarmed encoder when it is ready; otherwise fall back to
     /// a synchronous load (the prewarm thread may still be running or may
     /// have failed - both are indistinguishable from "not staged yet").
@@ -305,7 +400,7 @@ impl ServerState {
 }
 
 fn tool_definitions() -> Value {
-    json!([
+    let mut tools = json!([
         {
             "name": "search",
             "description": "Search a local repository or HTTPS git repository. Query guidance: (1) Preserve exact identifiers/function names verbatim. (2) For domain concepts, use the term AS IT APPEARS in the repo - if the codebase comments are Chinese (e.g. 发运单/件数/代发), include the Chinese term literally; do NOT paraphrase domain terms into generic English words (measured: generic English like save/validation/package pulls unrelated symbols and ranks worse than the repo's own Chinese term). (3) Generic English phrasing only helps the semantic channel on pure-concept queries with no repo-specific term. Results are one representative chunk per file: this is a RANKED SAMPLE, not an exhaustive match list - a symbol used in 200 files returns top_k files, and files the index refused (size limit) are invisible. The response carries `freshness` and any `skipped` counts so a miss can be told apart from 'not indexed'; for every occurrence of a literal, config key or regex use the agent's own grep/rg. The response includes a record_id: once you know which result actually helped (after reading files), call telemetry_feedback with it - positive judgements directly tune future ranking.",
@@ -318,7 +413,10 @@ fn tool_definitions() -> Value {
                 "globs":{"type":"array","items":{"type":"string"},"description":"query-time path scope, evaluated in order with the last matching rule winning: [\"src/**\",\"!src/generated/**\"]. A pattern without a slash matches the basename at any depth. Re-scoping costs no rebuild - retry with a different scope instead of re-indexing"},
                 "queries":{"type":"array","items":{"type":"string"},"description":"extra query groups to run in this one call (query stays the first group). Without fuse the response returns `groups` instead of `results`, each with its own record_id; with fuse:true the groups merge into one rank-fused `results` list"},
                 "fuse":{"type":"boolean","description":"merge `query` + `queries` into a single ranked list by reciprocal rank fusion. Raw scores are not comparable across queries, so ranks decide"},
-                "langs":{"type":"array","items":{"type":"string"},"description":"restrict to these indexed languages (rust, python, typescript, ...). Files the chunker gave no language to never match"}
+                "langs":{"type":"array","items":{"type":"string"},"description":"restrict to these indexed languages (rust, python, typescript, ...). Files the chunker gave no language to never match"},
+                "line_budget":{"type":"integer","minimum":0,"description":"total lines of result snippets to return; results are trimmed to fit this budget instead of capping by count. 0 (default) disables budgeting"},
+                "output":{"type":"string","enum":["full","compact","outline"],"description":"response shape: full (default) returns chunk bodies plus context_lines of surrounding source; compact returns bare chunk bodies; outline returns one signature line per hit (smallest token footprint - use for first-pass structural scans, then re-search with full for the hits that matter)"},
+                "rerank":{"type":"string","enum":["auto","on","off"],"description":"rerank the top candidates with the local LateOn-Code-edge cross-encoder (~100ms, +8pt class on English/code retrieval): auto (default) reranks non-CJK queries only, on forces it, off keeps first-stage ordering. When applied, result scores are rerank-derived [0,1] values and the response carries a rerank object"}
             }}
         },
         {
@@ -340,20 +438,55 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "deps",
-            "description": "Return dependency and symbol information for a file.",
-            "inputSchema": {"type":"object", "required":["file_path"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"}}}
+            "description": "Return dependency and symbol information for a file: what it imports, what symbols it defines, and who depends on it.",
+            "inputSchema": {"type":"object", "required":["file_path"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"},"tree":{"type":"boolean","description":"return the transitive dependency tree as ASCII (cycle marks included) instead of the flat list"},"max_depth":{"type":"integer","minimum":1,"description":"truncate the tree at this depth (with tree:true; deeper levels render as ...)"}}}
         },
         {
             "name": "impact",
-            "description": "Return files affected by changing a file.",
-            "inputSchema": {"type":"object", "required":["file_path"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"}}}
+            "description": "Return files affected by changing a file (transitive reverse dependencies). Run before edits to a shared module.",
+            "inputSchema": {"type":"object", "required":["file_path"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"},"tree":{"type":"boolean","description":"return the reverse-dependency tree as ASCII instead of the flat list"},"max_depth":{"type":"integer","minimum":1,"description":"truncate the tree at this depth (with tree:true)"}}}
+        },
+        {
+            "name": "tree",
+            "description": "Token-cheap codebase map: the indexed file tree (gitignore-aware) rendered like the CLI tree command. Replaces ls -R / directory listing for orientation - hundreds of KB collapses to a few hundred bytes. Use it before searching when you need the lay of the land, and to pick scope for follow-up searches.",
+            "inputSchema": {"type":"object", "properties": {
+                "repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"},
+                "max_depth":{"type":"integer","minimum":1,"description":"cap directory depth"},
+                "dirs_only":{"type":"boolean","description":"directories only, no files"},
+                "symbols":{"type":"boolean","description":"append top-level symbol signatures per file (bigger output, still far smaller than reading files)"},
+                "langs":{"type":"array","items":{"type":"string"},"description":"filter to these languages (rust, python, typescript, ...)"}
+            }}
+        },
+        {
+            "name": "digest",
+            "description": "Compress build / test / install / CI output before reading it. Errors, file:line:col, tracebacks, panic stacks, and failed-step bodies are always preserved; progress lines collapse to counts. Pass the raw output of cargo/pnpm/tsc/pytest/go test/gradle/ruff/mypy/clang/make builds, test runs, or `gh run view --log-failed` - a 3.3 MB CI log shrinks to ~35 KB. Use this INSTEAD of pasting raw build output into context.",
+            "inputSchema": {"type":"object", "required":["text"], "properties": {
+                "text":{"type":"string","description":"raw build/test/CI output (stdout and stderr combined)"},
+                "format":{"type":"string","description":"force a handler: cargo|pnpm|tsc|pytest|ci|go|gradle|ruff|mypy|compiler. Omit to auto-detect"}
+            }}
+        },
+        {
+            "name": "status",
+            "description": "Report which indexes this server has resident for a repository: file/chunk counts, languages, freshness, and skipped-file counts. Use it to tell 'the index cannot see this file' apart from 'the file does not exist' after a search miss. A search call builds or refreshes indexes on demand, so cached:false only means not-yet-searched.",
+            "inputSchema": {"type":"object", "properties": {
+                "repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"}
+            }}
         },
         {
             "name": "telemetry_feedback",
             "description": "Rate a prior search's usefulness using its record_id: 4-5 = a listed file actually answered the task, 0-1 = results were misleading, 2-3 = partially helpful. Stored locally only; these judgements are the training signal for ranking improvements.",
             "inputSchema": {"type":"object", "required":["record_id","rating"], "properties": {"record_id":{"type":"string"},"rating":{"type":"integer","minimum":0,"maximum":5},"note":{"type":"string"}}}
         }
-    ])
+    ]);
+    // All tools are pure reads over local state except telemetry_feedback,
+    // which appends to the local telemetry file. Clients that honour MCP tool
+    // annotations can auto-approve the read-only set.
+    for tool in tools.as_array_mut().expect("tools array") {
+        if tool["name"].as_str() != Some("telemetry_feedback") {
+            tool["annotations"] = json!({"readOnlyHint": true});
+        }
+    }
+    tools
 }
 
 fn response(id: Option<&Value>, result: Value) -> Value {
@@ -368,6 +501,18 @@ fn text_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":serde_json::to_string(&value).unwrap_or_else(|_| "{}".into())}]})
 }
 
+/// Response shape for MCP search results (the CLI --outline / --compact /
+/// full-body tiers, applied per call so an agent controls token spend).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Projection {
+    /// Depth mode: chunk bodies plus surrounding context lines.
+    Full,
+    /// Bare chunk bodies, no context attach.
+    Compact,
+    /// One signature line per hit; no bodies, no context.
+    Outline,
+}
+
 /// One query group's MCP payload: projected results (with optional
 /// surrounding-source context), the set-level interpretation fields
 /// (related_symbols / weak_match / broad), plus the telemetry record for
@@ -379,13 +524,36 @@ fn mcp_group_payload(
     top_k: usize,
     elapsed_ms: u128,
     context_lines: usize,
+    projection: Projection,
+    rerank_info: Option<&crate::rerank::RerankInfo>,
     output: &crate::types::SearchOutput,
 ) -> Value {
     let results = &output.results;
     let record_id = record_search("mcp", repo, query, top_k, elapsed_ms, results);
-    // Context is attached only when requested, so a zero-context response is
-    // byte-identical to the pre-context shape.
-    let json_results = if context_lines > 0 {
+    let json_results = match projection {
+        Projection::Outline => serde_json::json!(results
+            .iter()
+            .map(|r| {
+                let match_nums: Vec<usize> =
+                    r.match_lines.iter().map(|m| m.line).collect();
+                let signature =
+                    crate::outline::extract_signature_near(&r.chunk.content, r.chunk.start_line, &match_nums)
+                        .unwrap_or_else(|| format!("(lines {}-{})", r.chunk.start_line, r.chunk.end_line));
+                serde_json::json!({
+                    "file_path": r.chunk.file_path,
+                    "start_line": r.chunk.start_line,
+                    "end_line": r.chunk.end_line,
+                    "score": r.score,
+                    "match_count": r.match_lines.len(),
+                    "signature": signature,
+                })
+            })
+            .collect::<Vec<_>>()),
+        Projection::Compact => serde_json::to_value(results).unwrap_or(serde_json::json!([])),
+        Projection::Full if context_lines == 0 => {
+            serde_json::to_value(results).unwrap_or(serde_json::json!([]))
+        }
+        Projection::Full => {
         let mut items: Vec<serde_json::Value> = Vec::with_capacity(results.len());
         for r in results {
             let mut v = serde_json::to_value(r).unwrap_or(serde_json::json!(null));
@@ -399,11 +567,15 @@ fn mcp_group_payload(
             items.push(v);
         }
         serde_json::json!(items)
-    } else {
-        serde_json::to_value(results).unwrap_or(serde_json::json!([]))
+        }
     };
     let mut payload = json!({ "record_id": record_id, "query": query, "results": json_results });
     if let Some(obj) = payload.as_object_mut() {
+        // Present only when reranking happened; scores are MaxSim-derived
+        // [0,1] values then, not first-stage fusion scores.
+        if let Some(info) = rerank_info {
+            obj.insert("rerank".to_string(), serde_json::to_value(info).unwrap_or(json!(null)));
+        }
         // Grep leads: referenced here, defined in this codebase, not shown.
         if !output.related_symbols.is_empty() {
             obj.insert(
@@ -436,16 +608,6 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .unwrap_or_else(|| state.default_root.as_str())
                 .to_string();
             let top_k = args.get("top_k").and_then(Value::as_u64).unwrap_or(10) as usize;
-            // MCP depth mode: agents read the returned snippets directly (they
-            // are the payload, not pointers), so one search should carry the
-            // cross-file coverage the question needs - top-k 10 plus a second
-            // non-overlapping chunk per file (OCE CoverageSelector-style
-            // backfill; CLI/benchmark paths keep max_per_file=1 so ranking
-            // benchmarks are untouched). Set per call via env because both
-            // aggregate_file_scores and rerank_topk read it there; restore
-            // right after so a shared process env never leaks into other calls.
-            let prev_max_per_file = std::env::var("SEMBLE_COVERAGE_MAX_PER_FILE").ok();
-            std::env::set_var("SEMBLE_COVERAGE_MAX_PER_FILE", "2");
             // Per-call override wins; otherwise the server-wide scope applies.
             let content_scope = match args.get("content").and_then(Value::as_str) {
                 Some("code") => crate::file_walker::ContentScope::Code,
@@ -453,6 +615,7 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 Some("all") => crate::file_walker::ContentScope::All,
                 _ => state.content_scope,
             };
+            let started = Instant::now();
             let _ = args
                 .get("include_text_files")
                 .and_then(Value::as_bool)
@@ -461,6 +624,15 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .get("line_budget")
                 .and_then(Value::as_u64)
                 .map(|v| v as usize);
+            // Output projection: "full" (default) is the depth mode with
+            // surrounding context; "compact" drops the context attach;
+            // "outline" keeps one signature line per hit - the same -47%
+            // tier the CLI --outline mode buys, for first-pass scans.
+            let projection = match args.get("output").and_then(Value::as_str) {
+                Some("outline") => Projection::Outline,
+                Some("compact") => Projection::Compact,
+                _ => Projection::Full,
+            };
             let context_lines = args
                 .get("context_lines")
                 .and_then(Value::as_u64)
@@ -493,6 +665,14 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
             let scope = crate::scope::QueryScope::new(&str_list("globs"), &str_list("langs"))
                 .map_err(anyhow::Error::msg)?;
             let scope = (!scope.is_empty()).then_some(scope);
+            // Per-call rerank override; resolved before the index borrow so
+            // the server default can be copied out cleanly.
+            let rerank_mode = args
+                .get("rerank")
+                .and_then(Value::as_str)
+                .filter(|v| matches!(*v, "off" | "auto" | "on"))
+                .map(str::to_string)
+                .unwrap_or_else(|| state.rerank_mode.clone());
             let (index, freshness) = state.index_with(&repo, content_scope, force_fresh)?;
             // Extra query groups reuse the index already resolved here; `query`
             // stays required so existing callers see no change.
@@ -510,7 +690,15 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
             let mut group_flags: Vec<(bool, bool)> = Vec::new();
             for q in &all_queries {
                 let group_started = Instant::now();
-                let mut output = index.search(q, top_k.max(1), None, scope.as_ref());
+                // With reranking on, retrieve a wider pool: the cross-encoder
+                // reorders more candidates than the caller asked to see.
+                let pool_k = if rerank_mode == "off" {
+                    top_k
+                } else {
+                    top_k.max(crate::rerank::RERANK_POOL)
+                };
+                let mut output = index.search(q, pool_k, None, scope.as_ref());
+                let rerank_info = crate::rerank::apply_rerank(q, &mut output.results, top_k, &rerank_mode);
                 output.results = crate::search::fit_results_to_line_budget(
                     std::mem::take(&mut output.results),
                     line_budget.unwrap_or(0),
@@ -525,13 +713,10 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                     top_k,
                     elapsed,
                     context_lines,
+                    projection,
+                    rerank_info.as_ref(),
                     &output,
                 ));
-            }
-            // Restore before ANY early-return path can observe the depth knob.
-            match prev_max_per_file {
-                Some(v) => std::env::set_var("SEMBLE_COVERAGE_MAX_PER_FILE", v),
-                None => std::env::remove_var("SEMBLE_COVERAGE_MAX_PER_FILE"),
             }
             let mut payload = if all_queries.len() == 1 {
                 groups.pop().unwrap_or_else(|| json!({"results": []}))
@@ -554,6 +739,8 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                     top_k,
                     elapsed,
                     context_lines,
+                    projection,
+                    None,
                     &crate::types::SearchOutput {
                         related_symbols: related,
                         weak_match,
@@ -671,7 +858,27 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 .get("file_path")
                 .and_then(Value::as_str)
                 .context("file_path is required")?;
+            // ASCII tree mode mirrors the CLI --tree / --max-depth: transitive
+            // forward (deps) or reverse (impact) chains with cycle marks.
+            let as_tree = args.get("tree").and_then(Value::as_bool).unwrap_or(false);
+            let max_depth = args
+                .get("max_depth")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
             let index = state.index(&repo, state.content_scope)?;
+            if as_tree {
+                let reverse = name == "impact";
+                let rendered =
+                    crate::render_dep_tree(index.graph(), file_path, max_depth, reverse);
+                let touched: Vec<&str> = vec![file_path];
+                let _ = record_touch("mcp", &repo, name, Some(file_path), &touched);
+                return Ok(text_result(json!({
+                    "file_path": file_path,
+                    "direction": if reverse { "dependents" } else { "dependencies" },
+                    "tree": rendered,
+                    "repo_resolved": repo,
+                })));
+            }
             if name == "deps" {
                 let deps_node = index.graph().deps(file_path);
                 let dependents = index.graph().dependents(file_path);
@@ -713,6 +920,114 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
             record_feedback(record_id, rating, note)?;
             Ok(text_result(json!({"ok":true})))
         }
+        "tree" => {
+            let repo = args
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| state.default_root.as_str())
+                .to_string();
+            let max_depth = args
+                .get("max_depth")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            let dirs_only = args.get("dirs_only").and_then(Value::as_bool).unwrap_or(false);
+            let symbols = args.get("symbols").and_then(Value::as_bool).unwrap_or(false);
+            let langs: Vec<String> = args
+                .get("langs")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let index = state.index(&repo, state.content_scope)?;
+            let opts = crate::tree::TreeOptions {
+                dirs_only,
+                max_depth,
+                symbols,
+                langs: (!langs.is_empty()).then_some(langs.as_slice()),
+            };
+            let rendered = crate::tree::render(index.chunks(), index.graph(), &opts);
+            let files = index.stats().indexed_files;
+            let _ = record_touch("mcp", &repo, "tree", None, &[]);
+            Ok(text_result(json!({
+                "tree": rendered,
+                "files": files,
+                "repo_resolved": repo,
+            })))
+        }
+        "digest" => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .context("text is required")?;
+            const MAX_DIGEST_INPUT: usize = 16 * 1024 * 1024;
+            if text.len() > MAX_DIGEST_INPUT {
+                anyhow::bail!(
+                    "digest input too large: {} bytes (max {}); truncate or split the log first",
+                    text.len(),
+                    MAX_DIGEST_INPUT
+                );
+            }
+            let started = Instant::now();
+            let format_hint = args
+                .get("format")
+                .and_then(Value::as_str)
+                .and_then(crate::digest::Format::parse);
+            let fmt = format_hint.unwrap_or_else(|| crate::digest::detect(text));
+            let compressed = crate::digest::digest(text, fmt);
+            Ok(text_result(json!({
+                "format": fmt.as_str(),
+                "format_forced": format_hint.is_some(),
+                "raw_bytes": text.len(),
+                "digest_bytes": compressed.len(),
+                "elapsed_ms": started.elapsed().as_millis(),
+                "digest": compressed,
+            })))
+        }
+        "status" => {
+            let repo = args
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| state.default_root.as_str())
+                .to_string();
+            // Report only what is resident in this server process: building
+            // an index here would defeat the point of asking "is it ready".
+            let entries: Vec<Value> = state
+                .indexes
+                .iter()
+                .filter(|(key, _)| key.split('\0').next() == Some(repo.as_str()))
+                .map(|(key, entry)| {
+                    let scope = key.split('\0').nth(1).unwrap_or("All");
+                    let stats = entry.index.stats();
+                    let mut languages: Vec<(String, usize)> =
+                        stats.languages.into_iter().collect();
+                    languages.sort_by(|a, b| b.1.cmp(&a.1));
+                    let skipped = entry.index.skipped_files();
+                    json!({
+                        "scope": scope,
+                        "files": stats.indexed_files,
+                        "chunks": stats.total_chunks,
+                        "languages": languages
+                            .iter()
+                            .take(8)
+                            .map(|(lang, n)| json!({"lang": lang, "files": n}))
+                            .collect::<Vec<_>>(),
+                        "freshness": entry.index.freshness().as_str(),
+                        "skipped": skipped.count,
+                    })
+                })
+                .collect();
+            Ok(text_result(json!({
+                "repo": repo,
+                "model": state.model,
+                "cached": !entries.is_empty(),
+                "entries": entries,
+                "note": "status lists indexes resident in this server process; a search call builds or refreshes on demand and states freshness in its response",
+            })))
+        }
         _ => anyhow::bail!("unknown tool: {name}"),
     }
 }
@@ -720,6 +1035,7 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
 /// Run an MCP JSON-RPC server over stdin/stdout.
 pub fn serve_stdio(
     model: Option<String>,
+    rerank_mode: String,
     content_scope: crate::file_walker::ContentScope,
     default_path: Option<PathBuf>,
 ) -> Result<()> {
@@ -753,7 +1069,18 @@ pub fn serve_stdio(
     crate::telemetry::set_telemetry_session(&session_id);
     let stdin = io::stdin();
     let mut stdout = io::BufWriter::new(io::stdout());
-    let mut state = ServerState::new(model, content_scope, default_path);
+    let rerank_mode = if matches!(rerank_mode.as_str(), "off" | "auto" | "on") {
+        rerank_mode
+    } else {
+        "auto".to_string()
+    };
+    // Stage the reranker in the background: download+load overlaps with the
+    // first tool calls, so the first reranked query does not pay for it.
+    if rerank_mode != "off" {
+        std::thread::spawn(crate::rerank::preload);
+    }
+    let mut state = ServerState::new(model, content_scope, default_path, rerank_mode);
+    let mut protocol_version = "2024-11-05";
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -771,21 +1098,43 @@ pub fn serve_stdio(
                 continue;
             }
         };
-        if request.get("method").and_then(Value::as_str) == Some("notifications/initialized") {
+        if request
+            .get("method")
+            .and_then(Value::as_str)
+            .is_some_and(|method| method.starts_with("notifications/"))
+        {
+            // Notifications carry no id and are never answered.
             continue;
         }
         let id = request.get("id");
         let result = match request.get("method").and_then(Value::as_str) {
-            Some("initialize") => response(
+            Some("initialize") => {
+                // Echo the client's requested version when this server speaks
+                // it, so newer clients get structured tool results
+                // (structuredContent) instead of a text-only downgrade.
+                let requested = request
+                    .get("params")
+                    .and_then(|p| p.get("protocolVersion"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("2024-11-05");
+                protocol_version = match requested {
+                    "2025-06-18" => "2025-06-18",
+                    "2025-03-26" => "2025-03-26",
+                    _ => "2024-11-05",
+                };
+                response(
                 id,
                 json!({
-                    "protocolVersion":"2024-11-05",
+                    "protocolVersion":protocol_version,
                     "capabilities":{"tools":{}},
                     "serverInfo":{"name":"semble_rs","version":env!("CARGO_PKG_VERSION")},
                     "instructions":"semble_rs: fast hybrid code search (BM25 + static embeddings) over a local repo. QUERY LANGUAGE RULE - match the repo's own vocabulary: (1) Always preserve exact identifiers/function names verbatim. (2) If the codebase comments/docs are Chinese (or any non-English), include the repo's own domain term literally in your query (e.g. 发运单, 件数, 三明代发) - BM25 matches those comments exactly and this measured BETTER than paraphrasing into English. (3) Do NOT paraphrase domain terms into generic English words: generic save/validation/package measured pulling unrelated symbols (ValidationUtils, TenantPackageController) and ranked worse than the repo's own Chinese term. (4) Generic English phrasing only helps the semantic channel for pure-concept queries with no repo-specific term; you may add an English variant alongside, but keep the repo's own term first. Workflow: call `search` for natural-language or keyword exploration; each response carries a `record_id`. After you have used the results and know which file actually answered the task, optionally call `telemetry_feedback` with that record_id and rating (0-1 misleading, 2-3 partial, 4-5 solved it) plus an optional note. Judgements are stored locally in the semble_rs cache directory - they never leave the machine - and are the ground-truth signal for future ranking improvements. USE `navigate` for exact symbol questions - where is X defined / where is it referenced or assigned (relation=references finds assignment sites) / who calls it / what implements it / which tests cover it; it returns syntax-tree facts (score 1.0), not rankings, and does not need grep. For complex questions, issue 2-3 searches with different phrasings (the repo's own domain terms, error terms, config terms) instead of one overloaded query - each response is fast, and the chains are logged so the best phrasing patterns improve future ranking. When your session targets one repository, start the server with --path and omit `repo` in tool calls; every response carries `repo_resolved` naming the repository actually searched."
-                }),
-            ),
+                })
+                )
+            }
             Some("tools/list") => response(id, json!({"tools":tool_definitions()})),
+            // Spec: every server answers ping with an empty result.
+            Some("ping") => response(id, json!({})),
             Some("tools/call") => match (
                 request
                     .get("params")
@@ -797,7 +1146,29 @@ pub fn serve_stdio(
                     .unwrap_or(&Value::Object(Default::default())),
             ) {
                 (Some(name), args) => match call_tool(&mut state, name, args) {
-                    Ok(value) => response(id, value),
+                    Ok(value) => {
+                        if protocol_version == "2024-11-05" {
+                            response(id, value)
+                        } else {
+                            // 2025-03-26+: the same payload rides both the
+                            // human-readable content block and
+                            // structuredContent, so programmatic clients read
+                            // typed JSON instead of re-parsing text.
+                            let text = value
+                                .get("content")
+                                .and_then(|c| c.get(0))
+                                .and_then(|block| block.get("text"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("{}");
+                            let structured =
+                                serde_json::from_str::<Value>(text).unwrap_or(json!({}));
+                            let mut result = value;
+                            if structured.is_object() {
+                                result["structuredContent"] = structured;
+                            }
+                            response(id, result)
+                        }
+                    }
                     Err(error) => error_response(id, error.to_string()),
                 },
                 _ => error_response(id, "tools/call requires params.name"),

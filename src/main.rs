@@ -11,6 +11,7 @@ use semble::filter::smart_strip;
 use semble::index::SembleIndex;
 use semble::outline::extract_signature_near;
 use semble::plan::{build_plan, print_plan};
+use semble::render_dep_tree;
 use semble::stats::format_savings_report;
 use semble::telemetry::record_search;
 use semble::tree::{render as render_tree, TreeOptions};
@@ -73,6 +74,9 @@ enum Commands {
         /// Content scope: code | all | docs
         #[arg(long)]
         content: Option<String>,
+        /// Embedding model override (HF repo id or local path).
+        #[arg(long)]
+        model: Option<String>,
     },
     /// Search a codebase with keyword/symbol query
     Search {
@@ -136,6 +140,11 @@ enum Commands {
         /// Overrides SEMBLE_MODEL_PATH; default: minishlab/potion-code-16M-v2.
         #[arg(long)]
         model: Option<String>,
+        /// Rerank results with the local LateOn-Code-edge model (~100ms,
+        /// skipped for CJK queries unless "on"): off|auto|on. Default off so
+        /// CLI output stays byte-stable for benchmarks.
+        #[arg(long, default_value = "off")]
+        rerank: String,
     },
     /// Find code similar to a specific location
     FindRelated {
@@ -312,6 +321,11 @@ enum Commands {
         /// Also index non-code text files (.md, .yaml, .json, etc.)
         #[arg(long)]
         include_text_files: bool,
+        /// Reranker policy for search results: auto (default; rerank
+        /// non-CJK queries with the local LateOn-Code-edge model, ~100ms),
+        /// on (also CJK), off. SEMBLE_RERANK overrides the default.
+        #[arg(long, default_value = "auto")]
+        rerank: String,
         /// Index content scope: all, code, or docs (overrides --include-text-files)
         #[arg(long = "content", value_parser = ["all", "code", "docs"])]
         content: Option<String>,
@@ -455,9 +469,15 @@ fn main() {
             content,
             model,
             path,
+            rerank,
         } => {
+            let rerank_mode = std::env::var("SEMBLE_RERANK")
+                .ok()
+                .filter(|v| matches!(v.as_str(), "off" | "auto" | "on"))
+                .unwrap_or(rerank);
             if let Err(error) = semble::mcp::serve_stdio(
                 model,
+                rerank_mode,
                 resolve_scope(&content, include_text_files),
                 path.map(std::path::PathBuf::from),
             ) {
@@ -710,8 +730,9 @@ fn main() {
             queries,
             top_k,
             content,
+            model,
         } => {
-            let index = build_index_scoped(&path, resolve_scope(&content, false), None);
+            let index = build_index_scoped(&path, resolve_scope(&content, false), model.as_deref());
             let input = std::fs::read_to_string(&queries).unwrap_or_else(|e| {
                 eprintln!("read queries: {e}");
                 process::exit(1);
@@ -775,7 +796,12 @@ fn main() {
             globs,
             lang,
             model,
+            rerank,
         } => {
+            let rerank_mode = std::env::var("SEMBLE_RERANK")
+                .ok()
+                .filter(|v| matches!(v.as_str(), "off" | "auto" | "on"))
+                .unwrap_or(rerank);
             let scope = semble::scope::QueryScope::new(
                 &globs,
                 lang.as_deref().unwrap_or_default(),
@@ -803,7 +829,25 @@ fn main() {
             }
             for query in &all_queries {
                 let started = Instant::now();
-                let mut output = index.search(query.as_str(), top_k, None, scope_ref);
+                // With reranking on, retrieve a wider pool first: the
+                // cross-encoder reorders a larger candidate set than top_k.
+                let pool_k = if rerank_mode == "off" {
+                    top_k
+                } else {
+                    top_k.max(semble::rerank::RERANK_POOL)
+                };
+                let mut output = index.search(query.as_str(), pool_k, None, scope_ref);
+                if let Some(info) = semble::rerank::apply_rerank(
+                    query,
+                    &mut output.results,
+                    top_k,
+                    &rerank_mode,
+                ) {
+                    eprintln!(
+                        "rerank: {} (pool {}, {} ms)",
+                        info.model, info.pool, info.elapsed_ms
+                    );
+                }
                 output.results = semble::search::fit_results_to_line_budget(
                     std::mem::take(&mut output.results),
                     line_budget.unwrap_or(0),
@@ -1187,102 +1231,6 @@ fn print_context_appendix(
             println!("--- context for {} ---", r.chunk.location());
             println!("{}", text.trim_end());
             println!();
-        }
-    }
-}
-
-fn render_dep_tree(
-    graph: &semble::DependencyGraph,
-    root: &str,
-    max_depth: Option<usize>,
-    reverse: bool,
-) -> String {
-    let mut out = String::new();
-    out.push_str(root);
-    out.push('\n');
-    let mut visited = std::collections::HashSet::new();
-    visited.insert(root.to_string());
-    let children = next_files(graph, root, reverse);
-    let mut prefix = String::new();
-    walk_dep_tree(
-        graph,
-        &children,
-        &mut visited,
-        &mut prefix,
-        &mut out,
-        1,
-        max_depth,
-        reverse,
-    );
-    out
-}
-
-fn next_files(graph: &semble::DependencyGraph, file: &str, reverse: bool) -> Vec<String> {
-    if reverse {
-        graph
-            .dependents(file)
-            .into_iter()
-            .map(String::from)
-            .collect()
-    } else {
-        graph
-            .deps(file)
-            .map(|n| n.depends_on.clone())
-            .unwrap_or_default()
-    }
-}
-
-fn walk_dep_tree(
-    graph: &semble::DependencyGraph,
-    items: &[String],
-    visited: &mut std::collections::HashSet<String>,
-    prefix: &mut String,
-    out: &mut String,
-    depth: usize,
-    max_depth: Option<usize>,
-    reverse: bool,
-) {
-    let last_idx = items.len().saturating_sub(1);
-    for (i, item) in items.iter().enumerate() {
-        let is_last = i == last_idx;
-        let connector = if is_last { "└── " } else { "├── " };
-        out.push_str(prefix);
-        out.push_str(connector);
-        out.push_str(item);
-
-        let cycle = visited.contains(item);
-        if cycle {
-            out.push_str("  (cycle)\n");
-            continue;
-        }
-        let depth_exceeded = max_depth.is_some_and(|m| depth >= m);
-        let children = if depth_exceeded {
-            vec![]
-        } else {
-            next_files(graph, item, reverse)
-        };
-        if depth_exceeded && !next_files(graph, item, reverse).is_empty() {
-            out.push_str("  …\n");
-            continue;
-        }
-        out.push('\n');
-
-        if !children.is_empty() {
-            visited.insert(item.clone());
-            let push = if is_last { "    " } else { "│   " };
-            prefix.push_str(push);
-            walk_dep_tree(
-                graph,
-                &children,
-                visited,
-                prefix,
-                out,
-                depth + 1,
-                max_depth,
-                reverse,
-            );
-            prefix.truncate(prefix.len() - push.len());
-            visited.remove(item);
         }
     }
 }

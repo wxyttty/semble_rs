@@ -1274,6 +1274,107 @@ fn emit_dot(title: &str, edges: &[(String, String)], highlight: &[&str]) -> Stri
     out
 }
 
+/// Render a forward (`reverse=false`: what this file imports) or reverse
+/// (`reverse=true`: who depends on this file) dependency tree as ASCII with
+/// cycle detection (`(cycle)`) and `--max-depth` truncation (`…`). Shared by
+/// the CLI `deps --tree` / `impact --tree` and the MCP `tree` option on
+/// deps/impact.
+pub fn render_dep_tree(
+    graph: &DependencyGraph,
+    root: &str,
+    max_depth: Option<usize>,
+    reverse: bool,
+) -> String {
+    let mut out = String::new();
+    out.push_str(root);
+    out.push('\n');
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(root.to_string());
+    let children = next_tree_files(graph, root, reverse);
+    let mut prefix = String::new();
+    walk_dep_tree(
+        graph,
+        &children,
+        &mut visited,
+        &mut prefix,
+        &mut out,
+        1,
+        max_depth,
+        reverse,
+    );
+    out
+}
+
+fn next_tree_files(graph: &DependencyGraph, file: &str, reverse: bool) -> Vec<String> {
+    if reverse {
+        graph
+            .dependents(file)
+            .into_iter()
+            .map(String::from)
+            .collect()
+    } else {
+        graph
+            .deps(file)
+            .map(|n| n.depends_on.clone())
+            .unwrap_or_default()
+    }
+}
+
+fn walk_dep_tree(
+    graph: &DependencyGraph,
+    items: &[String],
+    visited: &mut std::collections::HashSet<String>,
+    prefix: &mut String,
+    out: &mut String,
+    depth: usize,
+    max_depth: Option<usize>,
+    reverse: bool,
+) {
+    let last_idx = items.len().saturating_sub(1);
+    for (i, item) in items.iter().enumerate() {
+        let is_last = i == last_idx;
+        let connector = if is_last { "└── " } else { "├── " };
+        out.push_str(prefix);
+        out.push_str(connector);
+        out.push_str(item);
+
+        let cycle = visited.contains(item);
+        if cycle {
+            out.push_str("  (cycle)\n");
+            continue;
+        }
+        let depth_exceeded = max_depth.is_some_and(|m| depth >= m);
+        let children = if depth_exceeded {
+            vec![]
+        } else {
+            next_tree_files(graph, item, reverse)
+        };
+        if depth_exceeded && !next_tree_files(graph, item, reverse).is_empty() {
+            out.push_str("  …\n");
+            continue;
+        }
+        out.push('\n');
+
+        if !children.is_empty() {
+            visited.insert(item.clone());
+            let push = if is_last { "    " } else { "│   " };
+            prefix.push_str(push);
+            walk_dep_tree(
+                graph,
+                &children,
+                visited,
+                prefix,
+                out,
+                depth + 1,
+                max_depth,
+                reverse,
+            );
+            prefix.truncate(prefix.len() - push.len());
+            visited.remove(item);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

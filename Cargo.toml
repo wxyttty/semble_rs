@@ -55,6 +55,15 @@ model2vec-rs = "0.2.1"
 rayon = "1"
 memchr = "2"
 memmap2 = "0.9"
+# --- reranker layer (feature "rerank", on by default; --no-default-features for a lean build) ---
+ort = { version = "2.0.0-rc", optional = true }
+tokenizers = { version = "0.21", optional = true, default-features = false, features = ["onig"] }
+safetensors = { version = "0.4", optional = true }
+ureq = { version = "2", optional = true, default-features = false, features = ["tls"] }
+
+[features]
+default = ["rerank"]
+rerank = ["dep:ort", "dep:tokenizers", "dep:safetensors", "dep:ureq"]
 
 [dev-dependencies]
 tempfile = "3"

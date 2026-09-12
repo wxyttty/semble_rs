@@ -39,6 +39,7 @@ pub fn peak_rss_mb() -> f64 {
     }
 }
 
-pub use graph::DependencyGraph;
+pub use graph::{DependencyGraph, render_dep_tree};
 pub use index::SembleIndex;
 pub use types::{Chunk, IndexStats, SearchResult};
+pub mod rerank;
