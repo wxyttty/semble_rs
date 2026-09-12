@@ -1,3 +1,5 @@
+use once_cell::sync::Lazy;
+use regex::Regex;
 use tree_sitter::{Language, Node, Parser};
 
 use crate::types::Chunk;
@@ -751,7 +753,17 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
         let merged = merge_adjacent_chunks(&boundaries, DESIRED_CHUNK_LENGTH_CHARS);
         // Keep parity with the tree-sitter path: window oversized sections.
         let windowed = split_oversized_chunks(source, &merged, SEMANTIC_WINDOW_CHARS);
-        return assemble_chunks(source, file_path, language, &windowed, &[], &[], &[], &[]);
+        let declared = vue_declared(source);
+        return assemble_chunks(
+            source,
+            file_path,
+            language,
+            &windowed,
+            &declared,
+            &[],
+            &[],
+            &[],
+        );
     }
     match language.and_then(|lang| Some((parse_source(source, lang)?, lang))) {
         Some((tree, lang)) => chunk_from_tree_root(source, file_path, language, &tree.root_node(), lang),
@@ -762,9 +774,108 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
 fn build_line_fallback_chunks(source: &str, file_path: &str, language: Option<&str>) -> Vec<Chunk> {
     let (boundaries, declared) = (
         chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS),
-        Vec::new(),
+        line_fallback_declared(source, language),
     );
     assemble_chunks(source, file_path, language, &boundaries, &declared, &[], &[], &[])
+}
+
+/// Declared-name extraction for grammars without a tree-sitter backend.
+///
+/// Line-fallback chunks carry no `symbols`, so they are structurally
+/// invisible to the definition boost (`DEFINITION_BOOST_MULTIPLIER`), the
+/// `defines:` embedding header, and the symbol tables fed to BM25 - which
+/// is exactly where business repos keep their load-bearing logic: MyBatis
+/// mapper statement ids, DDL object names, shell functions. Extracting
+/// them gives fallback chunks the same retrieval surface tree-sitter
+/// languages get; per-language whitelists keep false positives low.
+/// Line numbers are 1-indexed, matching `assemble_chunks` expectations.
+fn line_fallback_declared(source: &str, language: Option<&str>) -> Vec<(String, usize)> {
+    match language {
+        Some("xml") => regex_declared(source, &XML_DECLARED_RE),
+        Some("sql") => regex_declared(source, &SQL_DECLARED_RE),
+        Some("bash") => regex_declared(source, &BASH_DECLARED_RE),
+        _ => Vec::new(),
+    }
+}
+
+// MyBatis mapper statement ids are the mapper's public API
+// (`<select id="selectShopSumList">` ≈ `fn selectShopSumList`). Whitelist
+// the mapper/bean tags: arbitrary `id=` attributes (HTML, UI configs) are
+// noise, not definitions.
+static XML_DECLARED_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"<(?:select|insert|update|delete|resultMap|parameterMap|sql|cache|bean)\b[^>]*?\bid\s*=\s*"([^"]+)""#,
+    )
+    .expect("xml declared regex")
+});
+
+// DDL object definitions only: CREATE with a nameable object. DML rows
+// (INSERT/UPDATE payloads) are data, not declarations.
+static SQL_DECLARED_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:GLOBAL\s+|LOCAL\s+|TEMP(?:ORARY)?\s+|UNLOGGED\s+|EXTERNAL\s+)*(?:TABLE|VIEW|MATERIALIZED\s+VIEW|INDEX|FUNCTION|PROCEDURE|TRIGGER|SEQUENCE|TYPE|SCHEMA|DATABASE)\s+(?:IF\s+NOT\s+EXISTS\s+)?["'`\[]?([A-Za-z_][\w$.]*)"#,
+    )
+    .expect("sql declared regex")
+});
+
+// POSIX/bash function definitions in both spellings: `function name {` and
+// `name() {`.
+static BASH_DECLARED_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?m)^[ \t]*(?:function[ \t]+([A-Za-z_]\w*)|([A-Za-z_]\w*)[ \t]*\(\)[ \t]*\{)")
+        .expect("bash declared regex")
+});
+
+fn regex_declared(source: &str, re: &Regex) -> Vec<(String, usize)> {
+    let mut declared = Vec::new();
+    for (i, line) in source.lines().enumerate() {
+        for caps in re.captures_iter(line) {
+            // Every pattern has exactly one name group; alternate branches
+            // (bash) may leave the other None.
+            let name = caps
+                .iter()
+                .skip(1)
+                .flatten()
+                .next()
+                .map(|m| m.as_str().to_string());
+            if let Some(name) = name {
+                declared.push((name, i + 1));
+            }
+        }
+    }
+    declared
+}
+
+/// Declared names for Vue SFC chunks. The block boundaries carry no AST,
+/// but the script block's export surface is the component's public API:
+/// the options-API `name:` field, `export default`, and named exports.
+/// Template lines cannot match (attribute syntax is `name="x"`, the
+/// patterns require `name:`), so scanning the whole file is safe.
+fn vue_declared(source: &str) -> Vec<(String, usize)> {
+    static RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r#"(?m)(?:\bname\s*:\s*['"]([A-Za-z][\w-]*)['"]|export\s+default\s+|export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|export\s+const\s+([A-Za-z_$][\w$]*))"#,
+        )
+        .expect("vue declared regex")
+    });
+    let mut declared = Vec::new();
+    for caps in RE.captures_iter(source) {
+        let name = caps
+            .iter()
+            .skip(1)
+            .flatten()
+            .next()
+            .map(|m| m.as_str().to_string());
+        if let Some(name) = name {
+            // Byte offset -> 1-indexed line, same convention as
+            // assemble_chunks.
+            let line = source[..caps.get(0).unwrap().start()]
+                .matches('\n')
+                .count()
+                + 1;
+            declared.push((name, line));
+        }
+    }
+    declared
 }
 
 pub fn chunk_from_tree_root(
@@ -950,6 +1061,63 @@ fn assemble_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mybatis_statement_ids_become_symbols() {
+        let source = r#"<?xml version="1.0"?>
+<mapper namespace="x">
+  <select id="selectShopSumList" resultType="map">
+    select * from wl_carry_dt where times like 'E%'
+  </select>
+  <update id="syncCatalogNo">update t set c = 1</update>
+</mapper>
+"#;
+        let chunks = chunk_source(source, "src/main/resources/CarryDtMapper.xml", Some("xml"));
+        let symbols: Vec<&str> = chunks
+            .iter()
+            .flat_map(|c| c.symbols.iter().map(String::as_str))
+            .collect();
+        assert!(symbols.contains(&"selectShopSumList"), "symbols={symbols:?}");
+        assert!(symbols.contains(&"syncCatalogNo"), "symbols={symbols:?}");
+    }
+
+    #[test]
+    fn ddl_object_names_become_symbols() {
+        let source = "CREATE TABLE wl_proxy_send (\n  id bigint\n);\ninsert into log values (1);\nCREATE OR REPLACE VIEW v_send AS select 1;\n";
+        let chunks = chunk_source(source, "db/schema.sql", Some("sql"));
+        let symbols: Vec<&str> = chunks
+            .iter()
+            .flat_map(|c| c.symbols.iter().map(String::as_str))
+            .collect();
+        assert!(symbols.contains(&"wl_proxy_send"), "symbols={symbols:?}");
+        assert!(symbols.contains(&"v_send"), "symbols={symbols:?}");
+        // DML is data, not a declaration.
+        assert!(!symbols.iter().any(|s| s.contains("log")));
+    }
+
+    #[test]
+    fn shell_functions_become_symbols() {
+        let source = "#!/usr/bin/env bash\nfunction deploy() {\n  echo hi\n}\nrollback() {\n  echo no\n}\n";
+        let chunks = chunk_source(source, "scripts/deploy.sh", Some("bash"));
+        let symbols: Vec<&str> = chunks
+            .iter()
+            .flat_map(|c| c.symbols.iter().map(String::as_str))
+            .collect();
+        assert!(symbols.contains(&"deploy"), "symbols={symbols:?}");
+        assert!(symbols.contains(&"rollback"), "symbols={symbols:?}");
+    }
+
+    #[test]
+    fn vue_exports_become_symbols() {
+        let source = "<template>\n  <div name=\"ignore-me\" />\n</template>\n<script>\nexport default {\n  name: 'ProxySendPrintForm',\n}\nexport const calcPkQty = 1\n</script>\n";
+        let chunks = chunk_source(source, "src/views/ProxySendPrintForm.vue", Some("vue"));
+        let symbols: Vec<&str> = chunks
+            .iter()
+            .flat_map(|c| c.symbols.iter().map(String::as_str))
+            .collect();
+        assert!(symbols.contains(&"ProxySendPrintForm"), "symbols={symbols:?}");
+        assert!(symbols.contains(&"calcPkQty"), "symbols={symbols:?}");
+    }
 
     #[test]
     fn small_tail_window_folds_into_predecessor() {

@@ -33,7 +33,10 @@ use crate::types::Chunk;
 // so large Markdown documents now contribute chunks. Stamps are unchanged by
 // that, meaning a v14 payload would keep claiming to cover a tree it never
 // read - rebuild rather than trust it.
-pub(crate) const CACHE_VERSION: u32 = 15;
+// 17: path-document vectors (per-file semantic path recall) persisted in a
+// new .pathdocs.f32le sidecar; bump forces a rebuild so every cache carries
+// the channel instead of mixing warm and cold behavior.
+pub(crate) const CACHE_VERSION: u32 = 17;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -379,6 +382,12 @@ pub(crate) fn embeddings_sidecar_path(path: &Path) -> PathBuf {
 
 pub(crate) fn bm25_sidecar_path(path: &Path) -> PathBuf {
     path.with_extension("bm25.bin")
+}
+
+/// Path-document vectors (see `PathSemanticIndex`): self-describing header
+/// (n + dim), written on cold builds and warm-sidecar misses.
+pub(crate) fn pathdocs_sidecar_path(path: &Path) -> PathBuf {
+    path.with_extension("pathdocs.f32le")
 }
 
 #[derive(Debug, Serialize, Deserialize)]

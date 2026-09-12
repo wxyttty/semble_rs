@@ -1042,6 +1042,244 @@ pub fn agent_contract_path_score(query: &str, file_path: &str, path_score: f64, 
     }
 }
 
+/// Natural-language expansion of a file path for the semantic channel
+/// (OCE `path_doc.rs` parity, tuned for a code-vocabulary embedder).
+///
+/// A raw path like `src/views/proxysend/ProxySendPrintForm.vue` barely
+/// overlaps the tokens of a concept query ("print form shows issue
+/// number") under mean-pooled embeddings. Expanding the path into a
+/// small document - directory words, camelCase-split stem, and the
+/// extension's file-type semantics - lets the query's concept tokens
+/// align with what the file *is* and *lives in*, not just its literal
+/// bytes. Extension semantics are bilingual for the config/doc families
+/// (the queries that actually target them are often Chinese).
+static EXTENSION_SEMANTICS: &[(&str, &str)] = &[
+    ("vue", "Vue single-file component template frontend UI view 组件 界面"),
+    ("tsx", "TypeScript React component UI 组件"),
+    ("jsx", "JavaScript React component UI 组件"),
+    ("ts", "TypeScript source module"),
+    ("js", "JavaScript source module"),
+    ("mjs", "JavaScript source module"),
+    ("cjs", "JavaScript module config 配置"),
+    ("rs", "Rust source module crate"),
+    ("py", "Python source module"),
+    ("java", "Java source class service"),
+    ("kt", "Kotlin source class"),
+    ("go", "Go source module"),
+    ("php", "PHP source module"),
+    ("rb", "Ruby source module"),
+    ("swift", "Swift source module"),
+    ("json", "JSON configuration settings data file 配置 文件"),
+    ("toml", "TOML configuration settings file 配置 文件"),
+    ("yaml", "YAML configuration settings file 配置 文件"),
+    ("yml", "YAML configuration settings file 配置 文件"),
+    ("ini", "configuration settings file 配置"),
+    ("conf", "configuration settings file 配置"),
+    ("env", "environment configuration secrets 配置"),
+    ("md", "documentation markdown guide doc 文档 说明"),
+    ("txt", "text notes 文档"),
+    ("xml", "XML markup mapper configuration 配置"),
+    ("html", "HTML page template 页面"),
+    ("css", "stylesheet styles theme 样式"),
+    ("scss", "stylesheet styles theme 样式"),
+    ("less", "stylesheet styles theme 样式"),
+    ("sql", "SQL database schema migration 数据库 脚本"),
+    ("sh", "shell script automation 脚本"),
+    ("bash", "shell script automation 脚本"),
+];
+
+fn extension_semantics(ext: &str) -> Option<&'static str> {
+    EXTENSION_SEMANTICS
+        .iter()
+        .find(|(e, _)| *e == ext)
+        .map(|(_, doc)| *doc)
+}
+
+/// Build the embedding-input text for one file path.
+pub fn path_document(file_path: &str) -> String {
+    let normalized = file_path.replace('\\', "/");
+    // The extension drives the semantics block; everything before it is
+    // split into words ("ProxySendPrintForm" -> proxy send print form).
+    let (stem, ext) = match normalized.rsplit_once('.') {
+        Some((before, ext)) if !before.is_empty() => {
+            (before, ext.to_ascii_lowercase())
+        }
+        _ => (normalized.as_str(), String::new()),
+    };
+    let mut words: Vec<String> = Vec::new();
+    // Directory segments carry the module context ("proxysend", "billing");
+    // the stem is split last so identifier names stay adjacent.
+    let stem_path = stem.replace('.', " ");
+    for segment in stem_path.split('/') {
+        for word in crate::tokens::split_identifier(segment) {
+            let lower = word.to_ascii_lowercase();
+            if lower.len() >= 2 && !words.contains(&lower) {
+                words.push(lower);
+            }
+        }
+    }
+    let ext_doc = extension_semantics(&ext);
+    let mut doc = String::from("file path ");
+    doc.push_str(&words.join(" "));
+    if let Some(sem) = ext_doc {
+        doc.push(' ');
+        doc.push_str(sem);
+    }
+    doc
+}
+
+/// Per-file embeddings of [`path_document`] texts: the semantic half of
+/// path recall. Small enough to scan exhaustively at query time (files,
+/// not chunks - dim-by-files dot products are microseconds).
+#[derive(Debug, Clone)]
+pub struct PathSemanticIndex {
+    /// Unique file paths, sorted (same order as `vectors` rows).
+    pub paths: Vec<String>,
+    /// Unit-norm embedding per path, row-aligned with `paths`.
+    pub vectors: ndarray::Array2<f32>,
+}
+
+impl PathSemanticIndex {
+    pub fn empty() -> Self {
+        Self {
+            paths: Vec::new(),
+            vectors: ndarray::Array2::zeros((0, 1)),
+        }
+    }
+
+    /// Raw cosine similarity per path (no normalization; callers filter and
+    /// min-max normalize so an unrelated-path index cannot mint false 1.0s).
+    pub fn scores_raw(&self, query: &ndarray::Array1<f32>) -> HashMap<String, f64> {
+        if self.paths.is_empty() {
+            return HashMap::new();
+        }
+        let dim = self.vectors.ncols();
+        let q: Vec<f32> = query.iter().copied().collect();
+        self.paths
+            .iter()
+            .zip(self.vectors.rows())
+            .map(|(path, row)| {
+                let mut dot = 0.0f32;
+                for i in 0..dim {
+                    dot += row[i] * q[i];
+                }
+                (path.clone(), dot as f64)
+            })
+            .collect()
+    }
+
+    pub fn save_sidecar(&self, path: &std::path::Path) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let file = std::fs::File::create(path)?;
+        let mut writer = std::io::BufWriter::new(file);
+        let n_paths = (self.paths.len() as u32).to_le_bytes();
+        let dim = (self.vectors.ncols() as u32).to_le_bytes();
+        writer.write_all(&n_paths)?;
+        writer.write_all(&dim)?;
+        for p in &self.paths {
+            let bytes = p.as_bytes();
+            writer.write_all(&(bytes.len() as u32).to_le_bytes())?;
+            writer.write_all(bytes)?;
+        }
+        for v in self.vectors.iter() {
+            writer.write_all(&v.to_le_bytes())?;
+        }
+        writer.flush()
+    }
+
+    pub fn load_sidecar(path: &std::path::Path) -> Option<Self> {
+        let bytes = std::fs::read(path).ok()?;
+        if bytes.len() < 8 {
+            return None;
+        }
+        let n = u32::from_le_bytes(bytes[0..4].try_into().ok()?) as usize;
+        let dim = u32::from_le_bytes(bytes[4..8].try_into().ok()?) as usize;
+        let mut offset = 8usize;
+        let mut paths = Vec::with_capacity(n);
+        for _ in 0..n {
+            if offset + 4 > bytes.len() {
+                return None;
+            }
+            let len = u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?) as usize;
+            offset += 4;
+            if offset + len > bytes.len() {
+                return None;
+            }
+            paths.push(String::from_utf8(bytes[offset..offset + len].to_vec()).ok()?);
+            offset += len;
+        }
+        let count = n * dim;
+        if offset + count * 4 > bytes.len() {
+            return None;
+        }
+        let mut data = Vec::with_capacity(count);
+        for chunk in bytes[offset..offset + count * 4].chunks_exact(4) {
+            data.push(f32::from_le_bytes(chunk.try_into().ok()?));
+        }
+        let vectors =
+            ndarray::Array2::from_shape_vec((n, dim.max(1)), data).ok()?;
+        Some(Self { paths, vectors })
+    }
+}
+
+/// Encode one path document per unique file path. Sorted order keeps the
+/// sidecar rows byte-stable across rebuilds.
+pub fn build_path_semantic_index(
+    chunks: &[Chunk],
+    encoder: &crate::encoder::StaticEncoder,
+) -> PathSemanticIndex {
+    let mut paths: Vec<String> = chunks
+        .iter()
+        .map(|c| c.file_path.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        return PathSemanticIndex::empty();
+    }
+    let docs: Vec<String> = paths.iter().map(|p| path_document(p)).collect();
+    match encoder.encode_batch_refs(&docs.iter().map(String::as_str).collect::<Vec<_>>()) {
+        Ok(vectors) => PathSemanticIndex { paths, vectors },
+        Err(_) => PathSemanticIndex::empty(),
+    }
+}
+
+#[cfg(test)]
+mod path_doc_tests {
+    use super::*;
+
+    #[test]
+    fn path_document_splits_camel_case_and_appends_extension_semantics() {
+        let doc = path_document("src/views/proxysend/ProxySendPrintForm.vue");
+        for word in ["proxy", "send", "print", "form", "views", "proxysend"] {
+            assert!(doc.contains(word), "word={word} doc={doc}");
+        }
+        assert!(doc.contains("component") && doc.contains("组件"), "doc={doc}");
+        let cfg = path_document("src-tauri/tauri.conf.json");
+        assert!(cfg.contains("configuration"), "cfg={cfg}");
+        let plain = path_document("Makefile");
+        assert!(plain.starts_with("file path makefile"), "plain={plain}");
+    }
+
+    #[test]
+    fn sidecar_round_trips_vectors() {
+        let dir = std::env::temp_dir().join("semble_pathdoc_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("p.f32le");
+        let index = PathSemanticIndex {
+            paths: vec!["a.rs".into(), "b/c.vue".into()],
+            vectors: ndarray::Array2::from_shape_vec((2, 3), vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+                .unwrap(),
+        };
+        index.save_sidecar(&path).expect("save");
+        let loaded = PathSemanticIndex::load_sidecar(&path).expect("load");
+        assert_eq!(loaded.paths, index.paths);
+        assert_eq!(loaded.vectors.ncols(), 3);
+        assert!((loaded.vectors[[1, 1]] - 1.0).abs() < 1e-6);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
