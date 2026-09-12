@@ -313,12 +313,26 @@ first-stage ordering; `--rerank on` forces reranking even for CJK queries.
 Set `SEMBLE_RERANK_MODEL=/dir` to point at a local copy of the model.
 
 The default `potion-code-16M-v2` model is strongest on English identifiers and
-comments. For repositories whose comments are Chinese or Korean, measure
-against `minishlab/potion-multilingual-128M` (`--model` or
-`SEMBLE_MODEL_PATH`): on two mixed-language eval sets it improved Chinese
-hit@5 (+8pt) and Korean Recall@1 (0% → 40%) with no English regression.
-Agents should still keep exact repo vocabulary in queries; the reranker makes
-English paraphrases viable but not free.
+comments. For repositories whose comments are Chinese or Korean, use
+`minishlab/potion-multilingual-128M` (`--model` or `SEMBLE_MODEL_PATH`).
+Measured on the [OCE-benchmark](https://github.com/oce-ai/oce-benchmark) suites
+(Chinese-language queries, 100 each, Top-1 + nDCG@10 points out of 200) through
+`scripts/eval/oce_bench_adapter.py`:
+
+| Benchmark | code-16M-v2 | multilingual-128M | multilingual + rerank on |
+| --- | ---: | ---: | ---: |
+| Flask 3.1.3 (100 zh queries) | 55.0% | **64.2%** | 58.7% |
+| cc-switch (100 zh queries) | 36.0% | **38.3%** | 34.6% |
+
+The multilingual model also lifted Korean Recall@1 from 0% to 40% on the local
+100-query set with no English regression. The LateOn reranker measures
+neutral-to-negative on Chinese-language queries even when forced on (it is
+code/English trained), which is exactly what the `auto` CJK gate guards: keep
+`--rerank auto` (default) on mixed-language repos, reserve `on` for
+English-only queries. Verified not-better alternatives (local distills aside,
+none beat it on CJK terrain): `WiseIntelligence/static-bge-code-v1-st`,
+`astanguyen/jina-code-static-256`, `futur/Qwen3-...-m2v` (broken artifact).
+Agents should still keep exact repo vocabulary in queries.
 
 ### Local telemetry
 
