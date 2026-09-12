@@ -81,6 +81,14 @@ M1 单独（两态共用）值 +2.33/+1.68。round-2 on vs round-1 on：configur
 
 **已定位未修**：fuse_groups 按 chunk location 投票，同一文件在不同 facet 命中不同 span 时票数被拆分（Q24 facet tray.rs rank0 + 主查询 rank3 的票没有合并，平局按路径序输给 handler_config）——多 span 保留是既有设计决策，改动需权衡。
 
+## Round 4 (same day): 投影改加性 bonus——修 fuse 拆票，on/off 反转消失
+
+**机制**：round-3 把投影做成独立 facet 后，facet 的 RRF 票按 chunk location 记账——投影 facet 把 tray.rs 的**另一个 span** 排到 #1 时，票记在那个 span 名下，与主查询命中的 span 票数互不叠加，还有位置平局按路径序的问题（实测 tray.rs facet#1 仍融合 #4）。修复：投影不再是 facet，改走**加性衰减 bonus**（+0.35 线性衰减，复用 MULTIQUERY 模式）——同文件任一 span 被投影命中即得票，主查询证据不受污染。search_hybrid 增加 `projection: Option<&str>` 参数，变体循环统一承载 multiquery 变体与投影。
+
+**结果**：cc-switch off 70.63→**73.17**（+2.54）、on 69.57→**73.26**（+3.69）——**on/off 反转消失**（on≥off 恢复），Top-1 28→30。类目：semantic_feature +1.65（2→3）、error_handling +1.51（1→2）。flask 不变（无投影表）。cosqa dev500 0.1259（±0.005 噪声地板内，无回归）。239 单测全绿。
+
+**累计（on 态）**：cc-switch 61.48→**73.26（36.6%）**、Top-1 24→30；flask 111.60→**114.97（57.5%）**。
+
 ## Alternatives considered
 
 - **照搬 BCE 的 RRF 融合全图**：semble_rs 的 z-score 插值融合是有评测依据的既定路线（RRF 在 CosQA 上 -0.5pt），manifest 先验改用既有 artifact-pass 的 floor 注入形态，不换融合机制。

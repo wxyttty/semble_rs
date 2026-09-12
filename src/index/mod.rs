@@ -599,15 +599,18 @@ impl SembleIndex {
         // 链…"), so a literal backtick check guards that case too (measured:
         // cc-switch Q42 top1 flipped until this guard).
         let facets_enabled = std::env::var("SEMBLE_FACETS").ok().as_deref() != Some("off");
-        if let Some(proj) = cjk_projection {
-            if facets_enabled
+        // The mined CJK projection rides as an additive-bonus variant inside
+        // the primary pass instead of its own facet group: facet RRF votes key
+        // on chunk location, so a facet ranking a different span of an
+        // already-ranked file split its vote against the main query instead
+        // of reinforcing it (measured: tray.rs #1 in the projection facet
+        // stayed #4 fused). The guards keep locator/symbol queries on exact
+        // lexical evidence.
+        let projection = cjk_projection.filter(|_| {
+            facets_enabled
                 && !query.contains('`')
                 && !crate::ranking::boosting::is_symbol_query(&query)
-                && !facets.iter().any(|f| f == &proj)
-            {
-                facets.push(proj);
-            }
-        }
+        });
         let results = if facets.len() > 1 {
             let mut weak_match = false;
             let mut broad = false;
@@ -629,6 +632,9 @@ impl SembleIndex {
                         &self.file_mapping,
                         &self.path_stats,
                         Some(&self.path_semantic),
+                        // The projection describes the full query; attach it
+                        // to facet 0 only.
+                        projection.as_deref().filter(|_| facet_no == 0),
                     );
                     // The full query is facet 0; only its head-weakness verdict
                     // counts — a short facet clause scoring low proves nothing.
@@ -657,6 +663,7 @@ impl SembleIndex {
                 &self.file_mapping,
                 &self.path_stats,
                 Some(&self.path_semantic),
+                projection.as_deref(),
             );
             (outcome.results, outcome.weak_match, outcome.broad, outcome.emitted)
         };

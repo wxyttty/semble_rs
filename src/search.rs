@@ -1914,6 +1914,7 @@ pub fn search_hybrid(
     file_chunk_map: &HashMap<String, Vec<usize>>,
     path_stats: &PathStats,
     path_semantic: Option<&PathSemanticIndex>,
+    projection: Option<&str>,
 ) -> SearchOutcome {
     let alpha_weight = resolve_alpha(query, alpha);
     let query_started = std::time::Instant::now();
@@ -2070,19 +2071,33 @@ pub fn search_hybrid(
         }
         interp
     };
-    // L1 multi-query fusion (SEMBLE_MULTIQUERY=on): score keyword-tail and
-    // stopword-stripped reformulations through the same two channels and add
-    // them as decaying bonuses ON TOP of the primary z-scored map. Replacing
-    // the primary with rank votes (client-side PoC style) lost magnitude
-    // information and measured -3.2pt in-process; additive bonuses keep the
-    // primary intact while letting variants break ties and surface misses.
-    let mut combined: HashMap<usize, f64> =
-        if std::env::var("SEMBLE_MULTIQUERY").ok().as_deref() == Some("on") {
-            let mut variant_maps: Vec<HashMap<usize, f64>> = Vec::new();
-            for variant in query_variants(query) {
-                if variant == query {
-                    continue;
-                }
+    // L1 multi-query fusion: score reformulations through the same two
+    // channels and add them as decaying bonuses ON TOP of the primary
+    // z-scored map. Sources: keyword-tail / stopword-stripped variants
+    // (SEMBLE_MULTIQUERY=on) and the mined CJK projection (always, when the
+    // query produced one). Replacing the primary with rank votes (client-side
+    // PoC style) lost magnitude information and measured -3.2pt in-process;
+    // additive bonuses keep the primary intact while letting variants break
+    // ties and surface misses. The projection previously ran as its own RRF
+    // facet group instead — but facet votes key on chunk location, so a facet
+    // ranking a different span of an already-ranked file split its vote
+    // against the main query instead of reinforcing it (measured: tray.rs
+    // #1 in the projection facet stayed #4 fused).
+    let mut variants: Vec<String> = Vec::new();
+    if std::env::var("SEMBLE_MULTIQUERY").ok().as_deref() == Some("on") {
+        variants.extend(query_variants(query));
+    }
+    if let Some(proj) = projection {
+        if !variants.iter().any(|v| v == proj) {
+            variants.push(proj.to_string());
+        }
+    }
+    if !variants.is_empty() {
+        let mut variant_maps: Vec<HashMap<usize, f64>> = Vec::new();
+        for variant in &variants {
+            if variant == query {
+                continue;
+            }
                 if std::env::var_os("SEMBLE_DEBUG_MULTIQUERY").is_some() {
                     eprintln!("[multiquery] variant={variant:?}");
                 }
@@ -2134,23 +2149,20 @@ pub fn search_hybrid(
                     }
                 }
             }
-            // Additive decaying bonus: rank-0 gets +MULTIQUERY_BONUS, decaying
-            // linearly to 0 across the variant's candidate pool. Primary
-            // z-score dynamics stay untouched.
-            for v_map in &variant_maps {
-                let n = v_map.len().max(1);
-                let mut ranked: Vec<(usize, f64)> =
-                    v_map.iter().map(|(&i, &v)| (i, v)).collect();
-                ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                for (rank, (idx, _)) in ranked.iter().enumerate() {
-                    let bonus = MULTIQUERY_BONUS * (1.0 - rank as f64 / n as f64);
-                    *combined.entry(*idx).or_insert(0.0) += bonus;
-                }
+        // Additive decaying bonus: rank-0 gets +MULTIQUERY_BONUS, decaying
+        // linearly to 0 across the variant's candidate pool. Primary
+        // z-score dynamics stay untouched.
+        for v_map in &variant_maps {
+            let n = v_map.len().max(1);
+            let mut ranked: Vec<(usize, f64)> =
+                v_map.iter().map(|(&i, &v)| (i, v)).collect();
+            ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            for (rank, (idx, _)) in ranked.iter().enumerate() {
+                let bonus = MULTIQUERY_BONUS * (1.0 - rank as f64 / n as f64);
+                *combined.entry(*idx).or_insert(0.0) += bonus;
             }
-            combined
-        } else {
-            combined
-        };
+        }
+    }
 
     // File-level evidence aggregation: users read files, not chunks. When
     // several chunks of one file each match moderately, the file is relevant
