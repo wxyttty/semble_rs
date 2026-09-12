@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::file_walker::{filter_extensions_scoped, walk_files};
+use crate::file_walker::{filter_extensions_scoped, walk_files, walk_files_scoped};
 use crate::graph::DependencyGraph;
 use crate::types::Chunk;
 
@@ -36,7 +36,7 @@ use crate::types::Chunk;
 // 17: path-document vectors (per-file semantic path recall) persisted in a
 // new .pathdocs.f32le sidecar; bump forces a rebuild so every cache carries
 // the channel instead of mixing warm and cold behavior.
-pub(crate) const CACHE_VERSION: u32 = 19;
+pub(crate) const CACHE_VERSION: u32 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
@@ -211,10 +211,15 @@ pub(crate) fn source_stamp(
     ignore: Option<&HashSet<String>>,
     content_scope: crate::file_walker::ContentScope,
 ) -> Option<Vec<FileStamp>> {
-    let exts = filter_extensions_scoped(extensions, content_scope);
+    let files_vec = if extensions.is_some() {
+        let exts = filter_extensions_scoped(extensions, content_scope);
+        walk_files(root, &exts, ignore)
+    } else {
+        walk_files_scoped(root, content_scope, ignore)
+    };
     // stat() per file is syscall-bound; parallelize it (82ms -> ~25ms on a
     // 17k-file repo). Sort afterwards keeps stamp order deterministic.
-    let mut files: Vec<FileStamp> = walk_files(root, &exts, ignore)
+    let mut files: Vec<FileStamp> = files_vec
         .into_par_iter()
         .filter_map(|path| {
             let metadata = fs::metadata(&path).ok()?;

@@ -7,7 +7,10 @@ use anyhow::{bail, Context, Result};
 use crate::bm25::Bm25Index;
 use crate::chunking::chunk_source;
 use crate::encoder::StaticEncoder;
-use crate::file_walker::{filter_extensions_scoped, language_for_path, max_bytes_for_path, walk_files};
+use crate::file_walker::{
+    filter_extensions_scoped, language_for_path, max_bytes_for_path, walk_files,
+    walk_files_scoped,
+};
 use crate::graph::DependencyGraph;
 use crate::tokens::tokenize;
 use crate::types::Chunk;
@@ -588,8 +591,12 @@ pub fn create_index_from_path(
 )> {
     let timing = std::env::var_os("SEMBLE_RS_TIMING").is_some();
     let started = Instant::now();
-    let exts = filter_extensions_scoped(extensions, content_scope);
-    let files = walk_files(path, &exts, ignore);
+    let files = if extensions.is_some() {
+        let exts = filter_extensions_scoped(extensions, content_scope);
+        walk_files(path, &exts, ignore)
+    } else {
+        walk_files_scoped(path, content_scope, ignore)
+    };
     if timing {
         eprintln!(
             "[semble_rs timing] walk_files={}ms files={}",

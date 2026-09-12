@@ -89,6 +89,16 @@ M1 单独（两态共用）值 +2.33/+1.68。round-2 on vs round-1 on：configur
 
 **累计（on 态）**：cc-switch 61.48→**73.26（36.6%）**、Top-1 24→30；flask 111.60→**114.97（57.5%）**。
 
+## Round 5 (same day): docs 范围 config 收录 + 冷/热表示一致
+
+**修 2（范围收录）**：`vite.config.ts` 这类"代码扩展的 config 文件"此前无法被 docs 范围索引（`filter_extensions_scoped` 是扩展名集合架构，.ts 属 Code 类）。新增 `file_walker::is_config_shaped_basename`（*.config.*/tsconfig*/*.conf.* 共享谓词，search 侧 manifest 族复用）+ `walk_files_scoped`（docs 范围走 code+docs 扩展超集，逐文件保留 Document 或 config 形状；create 与 source_stamp 两处 walk 对齐，否则增量刷新会误判增删）。CACHE_VERSION 20。
+
+**修 3（冷/热表示一致）**：cosqa dev500 的 ±0.005 "运行间波动"根因不是噪声——同一缓存的**首次调用服务 f32（冷构建内存向量），后续调用服务 i8 去量化向量（热载 `from_mmap_quantized_or_f32`）**，量化精度差系统性翻转边界查询（0.1309 vs 0.1259，两值各出现于不同二进制，实为冷/热差异）。修复：冷构建写完 sidecar 后用与热载相同的构造器加载（`SEMBLE_QUANT` 同门控），同一缓存的首次与后续调用逐位一致。验收：删缓存冷跑与热跑 ndcg 完全相同（0.1259）。
+
+**结果**：cc-switch off 73.17→**79.12**（+5.95）、on 73.26→**78.51**（+5.25），Top-1 30→33；Q05 冒烟 vite.config.ts docs 范围不可见→top-1；flask 不变；cosqa 冷/热等价。**累计（on 态）**：cc-switch 61.48→**78.51（39.3%）**、Top-1 24→33；flask 111.60→114.97（57.5%）。
+
+**警示延续**：on 态仍比 off 态低 0.61（round-4 曾 +0.09）——策展特性在更强 CJK 检索上的边际贡献持续小幅为负，交互机制未定位，继续记录不调参。
+
 ## Alternatives considered
 
 - **照搬 BCE 的 RRF 融合全图**：semble_rs 的 z-score 插值融合是有评测依据的既定路线（RRF 在 CosQA 上 -0.5pt），manifest 先验改用既有 artifact-pass 的 floor 注入形态，不换融合机制。

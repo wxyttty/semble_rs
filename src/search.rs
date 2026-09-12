@@ -1859,11 +1859,7 @@ pub(crate) fn is_manifest_basename(base: &str) -> bool {
     if b.ends_with("application.java") {
         return true;
     }
-    if b.contains(".config.") || b.starts_with("tsconfig") {
-        return true;
-    }
-    // App-level config files: tauri.conf.json, postgresql.conf, httpd.conf.
-    if b.contains(".conf.") || b.ends_with(".conf") {
+    if crate::file_walker::is_config_shaped_basename(base) {
         return true;
     }
     // Global stylesheets: style questions are answered by them, not by

@@ -375,7 +375,23 @@ impl SembleIndex {
                         let _ = cache::save(&cache_path, &payload);
                     }
                 }
-                let semantic_index = SemanticIndex::new(raw_embeddings);
+                // Cold builds serve the same representation warm loads do:
+                // with the quantized read path on (default), reload through
+                // the warm constructor so a cache's first and later calls
+                // return identical rankings (measured: f32 cold vs i8 warm
+                // flipped borderline queries — the eval harness read it as
+                // run-to-run nondeterminism).
+                let semantic_index = if std::env::var_os("SEMBLE_QUANT")
+                    .is_none_or(|v| v != "off")
+                {
+                    let dim = raw_embeddings.ncols();
+                    let count = raw_embeddings.nrows() * dim;
+                    let emb_sidecar = cache::embeddings_sidecar_path(&cache_path);
+                    SemanticIndex::from_mmap_quantized_or_f32(&emb_sidecar, count, dim)
+                        .unwrap_or_else(|_| SemanticIndex::new(raw_embeddings))
+                } else {
+                    SemanticIndex::new(raw_embeddings)
+                };
                 (
                     bm25_index,
                     semantic_index,

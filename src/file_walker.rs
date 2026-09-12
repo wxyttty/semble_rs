@@ -38,6 +38,50 @@ pub struct FileType {
     pub category: FileCategory,
 }
 
+/// Config-shaped basenames: compound config file conventions regardless of
+/// extension category — `vite.config.ts` / `tailwind.config.cjs` are config
+/// files even though `.ts`/`.cjs` are code extensions. Shared by the docs
+/// scope admission and the search-side manifest family.
+pub fn is_config_shaped_basename(name: &str) -> bool {
+    let b = name.to_ascii_lowercase();
+    b.contains(".config.")
+        || b.starts_with("tsconfig")
+        || b.contains(".conf.")
+        || b.ends_with(".conf")
+}
+
+/// Scope-aware walk. The docs scope walks the code+docs extension superset
+/// and then retains Document-category files plus config-shaped basenames —
+/// the pure extension-set walk could never admit `vite.config.ts` (a config
+/// file with a code extension), so config locator queries answered from the
+/// docs scope could not see it (measured on the oce-benchmark config
+/// category). Explicit extension overrides skip the superset walk entirely.
+pub fn walk_files_scoped(
+    root: &Path,
+    content_scope: ContentScope,
+    ignore_dirs: Option<&HashSet<String>>,
+) -> Vec<PathBuf> {
+    let mut exts = filter_extensions_scoped(None, content_scope);
+    if content_scope != ContentScope::Docs {
+        return walk_files(root, &exts, ignore_dirs);
+    }
+    exts.extend(filter_extensions_scoped(None, ContentScope::Code));
+    walk_files(root, &exts, ignore_dirs)
+        .into_iter()
+        .filter(|path| {
+            let as_str = path.to_str();
+            let is_document = as_str
+                .map(category_for_path)
+                .is_some_and(|c| matches!(c, Some(FileCategory::Document)));
+            is_document
+                || as_str
+                    .and_then(|p| p.rsplit('/').next())
+                    .map(is_config_shaped_basename)
+                    .unwrap_or(false)
+        })
+        .collect()
+}
+
 pub fn file_types() -> Vec<(&'static str, FileType)> {
     vec![
         (
