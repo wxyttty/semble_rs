@@ -64,6 +64,23 @@ M1 单独（两态共用）值 +2.33/+1.68。round-2 on vs round-1 on：configur
 
 **已识别未做**（范围架构限制）：config 形状但代码扩展的文件（vite.config.ts）不在 docs 范围索引里，`file_walker::filter_extensions_scoped` 是扩展名集合架构，按 basename 精细收录需要动 walker 架构，本轮不做。
 
+## Round 3 (same day): CJK 投影质量——壁纸词与稀有词的双向失败
+
+**归因**（SEMBLE_DEBUG_CJK 出口）："系统托盘的实现…" 投影出 `["switch","claude","code","app","codex","json"]`——全壁纸；表内 `托盘 → [app, codex, switch, claude, tray]`，领域词 tray 排 #5 被查询侧 take(2) 截掉。机制：按原始共现次数排名时，应用环境词与一切 bigram 共现，霸占伙伴表。
+
+**修复三件套**：
+1. 挖掘侧 **lift 排名**（共现数 ÷ 伙伴自身文件频率）替代计数排名；
+2. 伙伴 **df≥2 下限**（单文件 token——"currentcontrolset" 类注册表注释词——lift 恒为 1.0，纯噪声）；
+3. 查询侧按"伙伴被几个查询 bigram 共享"排序（tray←托盘 单源优先于 claude←系统/实现 多源），并 **facet-only**：投影不再追加进主查询——追加使伙伴标识符成为 identifier/path 通道的一等证据，一个错伙伴即可劫持排序；作为独立 facet 影响力被 RRF 票数约束。CACHE_VERSION 17→19 强制重建。
+
+**翻车实录（重要教训）**：lift 首版（无 df 下限、投影追加主查询）cc-switch 崩到 37.99（-31）——df=1 稀有词带 lift 1.0 满分占据投影，随机点亮错误文件的标识符通道。单查询冒烟（Q24 tray.rs top-1）完全看不出崩溃——**单题冒烟通过 ≠ 全量安全，聚合评测才是裁决**。
+
+**结果**：cc-switch off 63.81→**70.63**（+6.82，投影独立贡献）；on（发布配置）68.90→**69.57**；flask 不变（中文投影表近空）；cosqa dev500 0.1259→0.1309（≥，无回归）。累计自原始基线：cc-switch 61.48→70.63（35.3%）、flask 111.60→114.97（57.5%）。
+
+**警示**：on/off 出现反转（cc-switch on 比 off 低 1.06）——更好的 CJK 检索让 round-1/2 特性（expansion/merge/broad）的边际贡献转负，特性交互敏感。未按此调默认值（那会是刷题），记录待后续机制级审视。
+
+**已定位未修**：fuse_groups 按 chunk location 投票，同一文件在不同 facet 命中不同 span 时票数被拆分（Q24 facet tray.rs rank0 + 主查询 rank3 的票没有合并，平局按路径序输给 handler_config）——多 span 保留是既有设计决策，改动需权衡。
+
 ## Alternatives considered
 
 - **照搬 BCE 的 RRF 融合全图**：semble_rs 的 z-score 插值融合是有评测依据的既定路线（RRF 在 CosQA 上 -0.5pt），manifest 先验改用既有 artifact-pass 的 floor 注入形态，不换融合机制。

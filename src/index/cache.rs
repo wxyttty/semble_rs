@@ -36,7 +36,7 @@ use crate::types::Chunk;
 // 17: path-document vectors (per-file semantic path recall) persisted in a
 // new .pathdocs.f32le sidecar; bump forces a rebuild so every cache carries
 // the channel instead of mixing warm and cold behavior.
-pub(crate) const CACHE_VERSION: u32 = 17;
+pub(crate) const CACHE_VERSION: u32 = 19;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileStamp {

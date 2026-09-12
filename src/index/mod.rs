@@ -493,24 +493,61 @@ impl SembleIndex {
             .iter()
             .map(|(bg, partners)| (bg.as_str(), partners.as_slice()))
             .collect();
-        let mut extra: Vec<String> = Vec::new();
-        for bg in crate::tokens::cjk_bigrams_of(query) {
+        // Partner specificity within the query: a partner mined under ONE
+        // query bigram ("tray" ← 托盘) is domain vocabulary; a partner shared
+        // by many query bigrams ("claude" ← 系统/实现/处理 wallpaper) is the
+        // app's ambient vocabulary. In bigram order the wallpaper filled the
+        // slot cap before the specific bigram was ever visited (measured:
+        // "系统托盘…" projected to switch/claude/code/app, tray.rs unreachable),
+        // so partners are ordered by how few query bigrams sourced them,
+        // discovery order kept inside each group.
+        let query_bigrams = crate::tokens::cjk_bigrams_of(query);
+        let mut partner_meta: Vec<(String, usize, usize)> = Vec::new(); // (partner, sources, discovery)
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut discovery = 0usize;
+        for bg in &query_bigrams {
             if let Some(partners) = lookup.get(bg.as_str()) {
                 for p in partners.iter().take(2) {
-                    if !extra.contains(p) {
-                        extra.push(p.clone());
-                    }
+                    let entry = seen.entry((*p).clone()).or_insert_with(|| {
+                        partner_meta.push(((*p).clone(), 0, discovery));
+                        discovery += 1;
+                        0
+                    });
+                    *entry += 1;
                 }
             }
-            if extra.len() >= 6 {
-                break;
+        }
+        for (partner, sources, _) in &mut partner_meta {
+            *sources = seen[partner];
+        }
+        partner_meta.sort_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        let extra: Vec<String> = partner_meta
+            .into_iter()
+            .map(|(p, _, _)| p)
+            .take(8)
+            .collect();
+        if std::env::var_os("SEMBLE_DEBUG_CJK").is_some() {
+            for bg in &query_bigrams {
+                if let Some(partners) = lookup.get(bg.as_str()) {
+                    eprintln!("[cjk] bigram={bg:?} partners={partners:?}");
+                }
             }
+            eprintln!("[cjk] query={query:?} projection={extra:?}");
         }
         if extra.is_empty() {
             return (query.to_string(), None);
         }
         let projection = extra.join(" ");
-        (format!("{query} {projection}"), Some(projection))
+        // Facet-only: the projection rides as its own query angle (RRF-voted),
+        // never appended to the primary query. Appending made partner
+        // identifiers first-class evidence for the identifier/path channels,
+        // so one wrong partner hijacked the ranking (measured: rare partner
+        // fragments lifted random files to top-1); as a facet its influence is
+        // bounded by rank votes and the primary query keeps exact evidence.
+        (query.to_string(), Some(projection))
     }
     pub fn search(
         &self,

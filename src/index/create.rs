@@ -531,19 +531,41 @@ pub(crate) fn build_cjk_expansion(
         if cell.files * 10 > total_files {
             continue;
         }
-        let mut ranked: Vec<(usize, &String)> = cell
+        // Lift ranking, not raw co-occurrence: an app's ambient vocabulary
+        // ("codex", "switch") co-occurs with EVERY bigram in a domain repo
+        // and would wall-paper every partner list at count rank, burying the
+        // domain word ("tray" ← 托盘) past the query-side take(2) (measured:
+        // tray ranked #5 behind app/codex/switch/claude). Lift = share of the
+        // partner's own files that contain the bigram — "tray" files nearly
+        // always mention 托盘, "codex" files almost never do.
+        let mut ranked: Vec<(f64, usize, String)> = cell
             .counts
             .iter()
+            // df >= 2 floor: a token mined from a single file
+            // ("currentcontrolset" from one Windows-registry comment) lifts to
+            // 1.0 by construction and pollutes every projection it joins with
+            // one-off noise (measured: cc-switch collapsed -31 pts with df=1
+            // partners leading). A domain partner must recur across files.
             .filter(|(latin, count)| {
                 **count >= min_count
-                    && latin_files.get(*latin).copied().unwrap_or(0) * 5 <= total_files
+                    && latin_files.get(latin.as_str()).copied().unwrap_or(0) >= 2
+                    && latin_files.get(latin.as_str()).copied().unwrap_or(0) * 5
+                        <= total_files
             })
-            .map(|(latin, count)| (*count, latin))
+            .map(|(latin, count)| {
+                let df = latin_files.get(latin.as_str()).copied().unwrap_or(0).max(1);
+                ((*count as f64) / (df as f64), *count, latin.clone())
+            })
             .collect();
-        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        ranked.sort_unstable_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
         ranked.truncate(max_partners);
         if !ranked.is_empty() {
-            table.push((bigram, ranked.into_iter().map(|(_, l)| l.clone()).collect()));
+            table.push((bigram, ranked.into_iter().map(|(_, _, l)| l).collect()));
         }
     }
     table.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -765,6 +787,52 @@ pub fn create_index_from_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cjk_expansion_ranks_domain_partner_above_ambient_wallpaper() {
+        // "tray" only ever appears with 托盘 (lift 1.0); "codex" co-occurs with
+        // 托盘 4 times but lives in 6 files (lift 0.67). Raw count ranking put
+        // the wallpaper word first and buried the domain word past the
+        // query-side take(2); lift must invert that.
+        let mk = |content: &str, symbols: &[&str]| {
+            let mut c = Chunk::new(content.to_string(), "f.rs".into(), 1, 4, None);
+            c.symbols = symbols.iter().map(|s| s.to_string()).collect();
+            c
+        };
+        let mut chunks = Vec::new();
+        // 2 tray chunks: 托盘 comment + tray symbols (count 2, df 2, lift 1.0).
+        chunks.push(mk("// 托盘菜单管理模块\nfn tray_menu() {}", &["tray_menu"]));
+        chunks.push(mk("// 系统托盘图标更新\nfn tray_icon() {}", &["tray_icon"]));
+        // 4 chunks: 托盘 comment + the ambient "codex" symbol — count 4 but
+        // df 12 (8 more codex files never mention 托盘) → lift 0.33.
+        for _ in 0..4 {
+            chunks.push(mk("// 托盘配置说明\nfn codex_thing() {}", &["codex"]));
+        }
+        for _ in 0..8 {
+            chunks.push(mk("// 普通说明\nfn codex_misc() {}", &["codex"]));
+        }
+        // Filler keeps 托盘 under the 10% commonness gate (6*10=60 <= total)
+        // and codex under the 20% df cap (12*5=60 <= 62): 62 chunks total.
+        for _ in 0..48 {
+            chunks.push(mk("// 常规代码注释\nfn filler() {}", &["filler"]));
+        }
+        let table = build_cjk_expansion(&chunks, 5, 2);
+        let partners = table
+            .iter()
+            .find(|(bg, _)| bg == "托盘")
+            .map(|(_, p)| p)
+            .expect("托盘 bigram must be mined");
+        assert!(
+            partners.iter().position(|p| p == "tray").is_some(),
+            "domain partner must survive mining: {partners:?}"
+        );
+        assert!(
+            !partners.contains(&"codex".to_string())
+                || partners.iter().position(|p| p == "tray")
+                    < partners.iter().position(|p| p == "codex"),
+            "tray must rank above the higher-count wallpaper word: {partners:?}"
+        );
+    }
 
     #[test]
     fn nul_byte_content_is_admitted_as_empty_work() {
