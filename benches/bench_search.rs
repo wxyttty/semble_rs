@@ -41,7 +41,7 @@ fn bench_search_modes(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(*q), q, |b, q| {
             b.iter(|| {
                 let results =
-                    index.search(black_box(q), 10, None, None, None);
+                    index.search(black_box(q), 10, None, None).results;
                 black_box(results.len())
             })
         });
@@ -68,7 +68,7 @@ fn bench_topk_sweep(c: &mut Criterion) {
     for k in [5usize, 10, 25, 50] {
         group.bench_with_input(BenchmarkId::from_parameter(k), &k, |b, k| {
             b.iter(|| {
-                let results = index.search(black_box(query), black_box(*k), None, None, None);
+                let results = index.search(black_box(query), black_box(*k), None, None).results;
                 black_box(results.len())
             })
         });

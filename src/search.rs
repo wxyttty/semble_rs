@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ndarray::Array1;
 use rayon::prelude::*;
@@ -13,7 +13,7 @@ use crate::ranking::{
     filename_path_scores, focused_intent_path_score, identifier_path_score,
     issue_file_path_scores_for_paths, agent_contract_path_score, demo_tree_penalty,
     language_path_score, module_overview_path_score, rerank_topk, resolve_alpha, PathStats,
-    version_variant_path_score,
+    PathSemanticIndex, version_variant_path_score,
 };
 use crate::tokens::{
     contains_cjk, extract_anchor_terms, extract_focused_query,
@@ -210,6 +210,33 @@ fn rrf_merge(maps: &[HashMap<usize, f64>]) -> HashMap<usize, f64> {
 /// score: high enough to reach top-5, low enough to stay behind a strongly
 /// matching code file when the intent term was a false positive.
 const ARTIFACT_INTENT_INJECT_FLOOR: f64 = 0.6;
+
+/// Path-recall backfill (OCE path-index parity). Files whose path strongly
+/// matches the query can miss the fused pool entirely when the query
+/// vocabulary never overlaps file content - the classic failure is a
+/// concept query over a Chinese-commented business repo, where neither
+/// BM25 (no shared tokens) nor the mean-pooled vector (no concept
+/// alignment) reaches a file whose *name* is the answer
+/// (`ProxySendPrintForm.vue`, `CarryDtMapper.xml`). When the best path
+/// score clears [`PATH_RECALL_MIN_SCORE`] and the file holds no pooled
+/// chunk, its head chunk is injected at a floor of the current best fused
+/// score so downstream boosts/penalties still rank it normally.
+/// Skipped for symbol queries (exact lexical channels own those) and
+/// no-ops naturally when path scores are empty (CJK queries whose alias
+/// expansion added no path-like tokens). `SEMBLE_PATH_RECALL=off` disables.
+const PATH_RECALL_MIN_SCORE: f64 = 0.6;
+const PATH_RECALL_INJECT_FLOOR: f64 = 0.4;
+/// Absolute cosine floor before a path-document score enters the min-max
+/// pool. Below this, an index where every path is unrelated would still
+/// mint a fake 1.0 and inject noise. Potion-code cosine sits ~0.2-0.4 for
+/// unrelated pairs (measured 0.10-0.12 vs 0.35+ for aligned names); 0.25 keeps the channel to genuinely aligned names.
+const PATH_SEM_MIN_COSINE: f64 = 0.25;
+/// Rerank weight for the semantic path-document channel. Default 0: on
+/// cc-switch (1000+ paths, long unrelated-cosine tail) the min-max score
+/// minted fake winners and perturbed symbol queries (measured -8 pts
+/// single-all). The channel's value is recall (backfill), not re-scoring;
+/// sweep via SEMBLE_PATH_SEM_RERANK before enabling.
+const PATH_SEM_WEIGHT: f64 = 0.0;
 
 
 fn normalize_scores(scores: &HashMap<usize, f64>) -> HashMap<usize, f64> {
@@ -708,6 +735,7 @@ pub fn search_bm25(
                 score,
                 match_lines,
                 channels: Some("fts".to_string()),
+                expansion: false,
             }
         })
         .collect();
@@ -740,6 +768,84 @@ pub fn fit_results_to_line_budget(
         }
     }
     kept
+}
+
+/// Sentence-level facet split of a multi-part query, ported from OCE's
+/// heuristic query planner (Python `domain/services/query_planner.py`).
+///
+/// The full query always stays first with full weight; each explicit
+/// sentence/sub-clause is appended as an additional facet query so a later
+/// fusion pass can vote across angles. Concept queries written as
+/// "proxy shipping summary / catalogNo / previous issue" currently pool a
+/// mean-pooled vector of unrelated tokens; the `catalogNo` facet alone hits
+/// BM25 exactly and reaches the mapper XML the pooled query never recalls.
+///
+/// Split boundaries (kept conservative to avoid shredding code syntax):
+/// newlines, `;`/`；`/`。`/`！`/`？`, ` | ` or ` / ` (space-padded pipes and
+/// slashes — bare `/` stays untouched so URLs and paths survive), and `.`
+/// followed by whitespace/end (mirrors OCE's lookbehind-free rule). Facets
+/// shorter than [`FACET_MIN_CHARS`] are dropped (they carry no standalone
+/// intent), capped at [`FACET_MAX_QUERIES`]. `SEMBLE_FACETS=off` disables.
+///
+/// Returns `[query]` when nothing splits — callers treat len<=1 as "no
+/// facet pass" so single-clause queries keep byte-identical behaviour.
+const FACET_MIN_CHARS: usize = 8;
+const FACET_MAX_QUERIES: usize = 4;
+
+pub fn split_query_facets(query: &str) -> Vec<String> {
+    if std::env::var("SEMBLE_FACETS").ok().as_deref() == Some("off") {
+        return vec![query.to_string()];
+    }
+    if query.chars().count() <= FACET_MIN_CHARS {
+        return vec![query.to_string()];
+    }
+    // Char-index boundaries so CJK punctuation survives the split.
+    let chars: Vec<char> = query.chars().collect();
+    let is_boundary_at = |i: usize| -> bool {
+        match chars[i] {
+            '\n' | ';' | '；' | '。' | '！' | '？' => true,
+            '|' | '/' => {
+                // Space-padded only: `a | b` splits, `a/b` and `a|b` do not.
+                i > 0
+                    && chars[i - 1] == ' '
+                    && i + 1 < chars.len()
+                    && chars[i + 1] == ' '
+            }
+            '.' => {
+                // `.` at end or followed by whitespace; a dot glued to text
+                // (method call, version number, URL) never splits.
+                i + 1 == chars.len() || chars[i + 1] == ' ' || chars[i + 1] == '\n'
+            }
+            '，' | '、' => true,
+            _ => false,
+        }
+    };
+    let mut facets: Vec<String> = Vec::new();
+    let mut start = 0usize;
+    for i in 0..chars.len() {
+        if is_boundary_at(i) {
+            push_facet(&mut facets, &chars[start..i]);
+            start = i + 1;
+        }
+    }
+    push_facet(&mut facets, &chars[start..]);
+    // Dedupe case-insensitively; drop facets equal to the full query (OCE
+    // parity: the full query already runs first, a duplicate vote would
+    // double-count it).
+    let full = query.trim().to_lowercase();
+    facets.retain(|f| f.trim().to_lowercase() != full);
+    facets.truncate(FACET_MAX_QUERIES - 1);
+    let mut all = vec![query.to_string()];
+    all.extend(facets);
+    all
+}
+
+fn push_facet(out: &mut Vec<String>, chars: &[char]) {
+    let facet: String = chars.iter().collect();
+    let trimmed = facet.trim();
+    if trimmed.chars().count() >= FACET_MIN_CHARS {
+        out.push(trimmed.to_string());
+    }
 }
 
 /// Reciprocal-rank fusion across query groups, for callers that ran `search`
@@ -812,6 +918,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn facets_split_on_padded_slash_and_semicolons() {
+        // The measured failure shape: multi-clause concept queries with
+        // slash-separated facets. Space-padded slashes split; bare slashes
+        // (paths, URLs) must not.
+        assert_eq!(
+            split_query_facets("proxy shipping summary / catalogNo / previous issue"),
+            vec![
+                "proxy shipping summary / catalogNo / previous issue",
+                "proxy shipping summary",
+                "catalogNo",
+                "previous issue",
+            ]
+        );
+    }
+
+    #[test]
+    fn facets_keep_code_syntax_intact() {
+        // Method calls, version strings and URLs have no space-padded
+        // boundaries, so a code-heavy query stays a single facet.
+        assert_eq!(
+            split_query_facets("foo.bar(v1.2.3) https://a.b/c"),
+            vec!["foo.bar(v1.2.3) https://a.b/c"]
+        );
+    }
+
+    #[test]
+    fn facets_drop_tiny_clauses_and_cap_count() {
+        // Clauses under FACET_MIN_CHARS carry no standalone intent and are
+        // dropped; hard cap keeps the fan-out bounded.
+        let got = split_query_facets("a; b; search order detail page; x; y; z");
+        assert_eq!(got[0], "a; b; search order detail page; x; y; z");
+        assert!(got.iter().skip(1).all(|f| f.len() >= FACET_MIN_CHARS));
+        assert!(got.len() <= FACET_MAX_QUERIES);
+    }
+
+    #[test]
+    fn facets_single_clause_returns_query_only() {
+        assert_eq!(split_query_facets("where is the proxy send logic"),
+                   vec!["where is the proxy send logic"]);
+    }
+
+    #[test]
     fn cjk_alias_variant_generated_for_cjk_queries() {
         assert_eq!(
             cjk_filename_alias("版本变更历史在哪里").as_deref(),
@@ -846,6 +994,7 @@ mod tests {
             score: 1.0,
             match_lines: vec![],
             channels: None,
+            expansion: false,
         }
     }
 
@@ -1293,6 +1442,465 @@ fn refine_result_regions(
     }
 }
 
+// ============================================================================
+// Context curation (BCE-inspired post-ranking pass, all offline): the fused
+// ranking is post-processed so the final result set reads well and stays
+// deduplicated — byte-identical and near-identical copies collapse, adjacent
+// spans of one file merge, tiny spans get padded, exploratory queries get a
+// skeletonized wide rendering, and one-hop structural expansion plus
+// related-symbol hints complete the call chain around the picks.
+// ============================================================================
+
+/// Seats for near-identical copies sharing a basename (per-module pom.xml /
+/// CI templates differing by a line or two): the semantic path scores every
+/// copy alike and the list fills with one file under varying paths. Same-name
+/// files with genuinely different content (index.ts, mod.rs) are untouched.
+const DUP_BASENAME_CAP: usize = 2;
+/// Line-set overlap above which same-basename candidates count as copied
+/// variants (BCE dupLineJaccardMin).
+const DUP_LINE_JACCARD_MIN: f64 = 0.7;
+/// Extra candidates pulled into the rerank pool so dedup removals backfill
+/// from the next-best survivors instead of shrinking the result set.
+const DEDUP_POOL_EXTRA: usize = 8;
+
+fn line_set(content: &str) -> HashSet<String> {
+    content
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+fn line_jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let inter = a.intersection(b).count();
+    inter as f64 / (a.len() + b.len() - inter) as f64
+}
+
+fn content_fingerprint(content: &str) -> (usize, u64) {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    content.hash(&mut hasher);
+    (content.len(), hasher.finish())
+}
+
+/// Rank-order dedup over the final result list. Byte-identical chunks at
+/// different paths (copy-pasted module configs, vendored duplicates) never
+/// earn a second seat — repeating picked content is pure waste. A
+/// same-basename candidate is capped at [`DUP_BASENAME_CAP`] seats when its
+/// line set largely overlaps chunks already seated under that name.
+/// `SEMBLE_DEDUP=off` disables.
+pub(crate) fn dedup_near_duplicates(results: Vec<SearchResult>) -> Vec<SearchResult> {
+    if std::env::var("SEMBLE_DEDUP").ok().as_deref() == Some("off") || results.len() <= 1 {
+        return results;
+    }
+    let mut kept: Vec<SearchResult> = Vec::with_capacity(results.len());
+    let mut seen_content: HashSet<(usize, u64)> = HashSet::new();
+    let mut seated_by_base: Vec<(String, HashSet<String>)> = Vec::new();
+    for result in results {
+        let fp = &result.chunk.file_path;
+        let fingerprint = content_fingerprint(&result.chunk.content);
+        if seen_content.contains(&fingerprint) {
+            continue;
+        }
+        let base = fp
+            .rsplit('/')
+            .next()
+            .unwrap_or(fp)
+            .to_ascii_lowercase();
+        let lines = line_set(&result.chunk.content);
+        let near_copies = seated_by_base
+            .iter()
+            .filter(|(seated_base, seated_lines)| {
+                *seated_base == base && line_jaccard(&lines, seated_lines) >= DUP_LINE_JACCARD_MIN
+            })
+            .count();
+        if near_copies >= DUP_BASENAME_CAP {
+            continue;
+        }
+        seen_content.insert(fingerprint);
+        seated_by_base.push((base, lines));
+        kept.push(result);
+    }
+    kept
+}
+
+/// Selected chunks of one file this close (in lines) merge into one span;
+/// spans shorter than [`PAD_MIN_LINES`] get context padding on both sides
+/// (BCE mergeGapLines / expandMinLines / expandPadLines).
+const MERGE_GAP_LINES: usize = 2;
+const PAD_MIN_LINES: usize = 6;
+const PAD_LINES: usize = 3;
+
+fn union_channels(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    match (a, b) {
+        (None, None) => None,
+        (None, Some(c)) | (Some(c), None) => Some(c.to_string()),
+        (Some(a), Some(b)) if a == b => Some(a.to_string()),
+        (Some(_), Some(_)) => Some("fts+vector".to_string()),
+    }
+}
+
+/// Merge and pad spans using on-demand file lines. `file_lines` returns the
+/// file's lines (CR stripped); `None` means the file is unreadable and its
+/// results pass through untouched — line numbers must never lie, so no
+/// merge/pad happens on content we cannot re-slice from the real file.
+pub(crate) fn merge_and_pad_spans<F>(results: Vec<SearchResult>, file_lines: F) -> Vec<SearchResult>
+where
+    F: Fn(&str) -> Option<Vec<String>>,
+{
+    if results.is_empty()
+        || std::env::var("SEMBLE_MERGE").ok().as_deref() == Some("off")
+    {
+        return results;
+    }
+    let mut by_file: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (rank, result) in results.iter().enumerate() {
+        by_file
+            .entry(result.chunk.file_path.as_str())
+            .or_default()
+            .push(rank);
+    }
+    // Merge chains per file in start-line order; groups keep their best rank
+    // for output ordering.
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for mut ranks in by_file.into_values() {
+        ranks.sort_unstable_by_key(|&rank| (results[rank].chunk.start_line, rank));
+        let mut current: Vec<usize> = vec![ranks[0]];
+        for &rank in &ranks[1..] {
+            let last = *current.last().expect("non-empty");
+            let overlaps_or_close = results[rank].chunk.start_line
+                <= results[last].chunk.end_line.saturating_add(1 + MERGE_GAP_LINES);
+            if overlaps_or_close {
+                current.push(rank);
+            } else {
+                groups.push(std::mem::take(&mut current));
+                current = vec![rank];
+            }
+        }
+        groups.push(current);
+    }
+    groups.sort_unstable_by_key(|group| group.iter().copied().min().unwrap());
+
+    let mut out: Vec<SearchResult> = Vec::with_capacity(results.len());
+    for group in &groups {
+        let best_rank = group.iter().copied().min().unwrap();
+        let path = results[best_rank].chunk.file_path.clone();
+        let lines = file_lines(&path);
+        if lines.is_none() {
+            for &rank in group {
+                out.push(results[rank].clone());
+            }
+            continue;
+        }
+        let lines = lines.expect("checked Some above");
+        let start = group
+            .iter()
+            .map(|&rank| results[rank].chunk.start_line)
+            .min()
+            .unwrap_or(1);
+        let end = group
+            .iter()
+            .map(|&rank| results[rank].chunk.end_line)
+            .max()
+            .unwrap_or(1);
+        // Pad a too-small merged span so it carries context on its own.
+        let (padded_start, padded_end) = if end.saturating_sub(start) + 1 < PAD_MIN_LINES {
+            (
+                start.saturating_sub(PAD_LINES).max(1),
+                (end + PAD_LINES).min(lines.len()),
+            )
+        } else {
+            (start, end)
+        };
+        if padded_start == 0 || padded_end < padded_start || padded_end > lines.len() {
+            // File shrank or shifted since indexing: keep the original spans
+            // rather than emit line numbers the content does not honor.
+            for &rank in group {
+                out.push(results[rank].clone());
+            }
+            continue;
+        }
+        let content = lines[padded_start - 1..padded_end].join("\n");
+        let mut merged = results[best_rank].clone();
+        let mut symbols: Vec<String> = Vec::new();
+        // The clone already carries best_rank's match lines; union the
+        // members' lines by line number so overlap never doubles an entry.
+        let mut seen_lines: HashSet<usize> =
+            merged.match_lines.iter().map(|m| m.line).collect();
+        for &rank in group {
+            for s in &results[rank].chunk.symbols {
+                if !symbols.contains(s) {
+                    symbols.push(s.clone());
+                }
+            }
+            for line in &results[rank].match_lines {
+                if seen_lines.insert(line.line) {
+                    merged.match_lines.push(line.clone());
+                }
+            }
+            merged.channels = union_channels(
+                merged.channels.as_deref(),
+                results[rank].channels.as_deref(),
+            );
+            merged.expansion |= results[rank].expansion;
+        }
+        merged.chunk.start_line = padded_start;
+        merged.chunk.end_line = padded_end;
+        merged.chunk.content = content;
+        merged.chunk.symbols = symbols;
+        out.push(merged);
+    }
+    out
+}
+
+// --- Broad-mode skeletonization (BCE skeletonize) ---------------------------
+
+/// Hits longer than this render as a skeleton in broad mode.
+const SKELETON_MIN_LINES: usize = 28;
+const SKELETON_HEAD_LINES: usize = 12;
+const SKELETON_TERM_KEEPS: usize = 10;
+
+/// Lowercased match terms for skeleton line selection: query words,
+/// identifier subwords, and CJK bigrams so a Chinese query still lights up
+/// the matching comment lines.
+pub(crate) fn skeleton_terms(query: &str) -> Vec<String> {
+    let mut terms: Vec<String> = Vec::new();
+    let mut push = |term: &str| {
+        let term = term.trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+        if term.chars().count() < 2 {
+            return;
+        }
+        let lowered = term.to_lowercase();
+        if !terms.contains(&lowered) {
+            terms.push(lowered);
+        }
+    };
+    for word in query.split_whitespace() {
+        push(word);
+        for part in crate::tokens::split_identifier(word) {
+            push(&part);
+        }
+    }
+    for bigram in crate::tokens::cjk_bigrams_of(query) {
+        push(&bigram);
+    }
+    terms
+}
+
+/// Compress a long excerpt: the head of the span plus lines mentioning query
+/// terms survive; elided runs collapse into a marker citing the real line
+/// range so the agent can follow up with a targeted file read. Short excerpts
+/// and term-less calls pass through untouched.
+pub(crate) fn skeletonize(path: &str, start_line: usize, content: &str, terms: &[String]) -> String {
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.len() <= SKELETON_MIN_LINES || terms.is_empty() {
+        return content.to_string();
+    }
+    let mut keep = vec![false; lines.len()];
+    for slot in keep.iter_mut().take(SKELETON_HEAD_LINES) {
+        *slot = true;
+    }
+    let mut kept = 0usize;
+    for (i, line) in lines.iter().enumerate().skip(SKELETON_HEAD_LINES) {
+        if kept >= SKELETON_TERM_KEEPS {
+            break;
+        }
+        let hit = if line.is_ascii() {
+            terms.iter().any(|t| {
+                t.is_ascii() && ascii_ci_contains(line.as_bytes(), t.as_bytes())
+            })
+        } else {
+            let lowered = line.to_lowercase();
+            terms.iter().any(|t| lowered.contains(t.as_str()))
+        };
+        if hit {
+            keep[i] = true;
+            kept += 1;
+        }
+    }
+    let mut out = String::with_capacity(content.len() / 2);
+    let mut i = 0usize;
+    while i < lines.len() {
+        if keep[i] {
+            out.push_str(lines[i]);
+            out.push('\n');
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < lines.len() && !keep[j] {
+            j += 1;
+        }
+        if j - i <= 2 {
+            for line in &lines[i..j] {
+                out.push_str(line);
+                out.push('\n');
+            }
+        } else {
+            out.push_str(&format!(
+                "... ({} lines omitted, read {}:{}-{})\n",
+                j - i,
+                path,
+                start_line + i,
+                start_line + j - 1
+            ));
+        }
+        i = j;
+    }
+    while out.ends_with('\n') {
+        out.pop();
+    }
+    out
+}
+
+// --- Broad/focused regime + manifest prior (BCE broad.go) -------------------
+
+/// Broad mode widens the result window to this multiple of the caller's
+/// top-k, capped: coverage across files beats depth within one for
+/// exploratory queries.
+const BROAD_TOPK_MULT: usize = 2;
+const BROAD_TOPK_CAP: usize = 24;
+/// Absolute top-1 semantic cosine below which the head counts as weak: no
+/// chunk directly answers the query. Potion-code cosine sits ~0.10-0.12 for
+/// unrelated pairs vs 0.35+ for aligned names; 0.20 separates them. Only
+/// consulted for non-symbol, non-CJK queries (those live on exact lexical
+/// evidence the cosine bar knows nothing about).
+const WEAK_HEAD_COSINE: f64 = 0.20;
+/// Injected manifest candidates enter at this fraction of the current best
+/// score — same shape as the artifact pass.
+const MANIFEST_INJECT_FLOOR: f64 = 0.6;
+const MANIFEST_INJECT_MAX: usize = 5;
+
+/// Exploratory-query guess (BCE queryLooksBroad): a query with no
+/// identifier-like token (camelCase, snake_case, dotted or slashed names)
+/// is LIKELY broad. Paired with the weak-head check this decides the broad
+/// regime; alone it only governs the manifest prior's first-pass reach.
+fn looks_like_code_token(token: &str) -> bool {
+    let token = token.trim_matches(|c: char| {
+        matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '`' | '。' | '，' | '？' | '！' | '、')
+    });
+    if token.is_empty() {
+        return false;
+    }
+    if token.contains(['_', '/', '\\']) {
+        return true;
+    }
+    if let Some(i) = token.find('.') {
+        if i > 0 && i < token.len() - 1 {
+            let bytes = token.as_bytes();
+            if bytes[i - 1].is_ascii_alphanumeric() && bytes[i + 1].is_ascii_alphanumeric() {
+                return true;
+            }
+        }
+    }
+    if token.contains("()") {
+        return true;
+    }
+    let mut chars = token.chars().peekable();
+    let mut prev_lower = false;
+    while let Some(c) = chars.next() {
+        if c.is_uppercase() && prev_lower {
+            return true;
+        }
+        prev_lower = c.is_lowercase();
+    }
+    false
+}
+
+fn query_looks_broad(query: &str) -> bool {
+    !query.split_whitespace().any(looks_like_code_token)
+}
+
+/// Queries whose answer lives in manifests, runtime configs and entry-point
+/// wiring rather than in business code. Bare "config/配置" is deliberately
+/// absent: specific locator queries ("路由配置在哪", "router config") contain
+/// them too, and the blanket manifest boost buried their actual answers
+/// under pom.xml noise (BCE's measured lesson).
+const STRUCTURAL_INTENT_TERMS: &[&str] = &[
+    // zh
+    "架构", "技术栈", "项目配置", "如何配置", "怎么配置", "配置管理", "部署", "通信",
+    "微服务", "中间件", "注册中心", "网关", "构建", "打包", "环境变量", "整体风格",
+    "样式风格",
+    // en (substring match on the lowercased query)
+    "architecture", "tech stack", "project config", "config management",
+    "configuration structure", "dependenc", "deploy", "communicat", "microservice",
+    "middleware", "registry", "gateway", "infra", "build system", "styling",
+];
+
+fn query_wants_structure(query: &str) -> bool {
+    let lower = query.to_lowercase();
+    STRUCTURAL_INTENT_TERMS
+        .iter()
+        .any(|term| lower.contains(term))
+}
+
+/// Ecosystem-convention file names that carry the architecture answer
+/// (dependencies, wiring, styles) — not project-specific knowledge.
+pub(crate) fn is_manifest_basename(base: &str) -> bool {
+    let b = base.to_ascii_lowercase();
+    const NAMES: &[&str] = &[
+        "package.json", "package-lock.json", "go.mod", "go.sum", "cargo.toml", "cargo.lock",
+        "pyproject.toml", "requirements.txt", "composer.json", "pom.xml", "build.gradle",
+        "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gemfile", "mix.exs",
+        "makefile", "justfile", "dockerfile", "docker-compose.yml", "compose.yaml",
+        "compose.yml", "readme.md", "readme",
+        "application.yml", "application.yaml", "application.properties", "bootstrap.yml",
+        "bootstrap.yaml", "bootstrap.properties",
+    ];
+    if NAMES.contains(&b.as_str()) {
+        return true;
+    }
+    // XxxApplication.java carries the framework wiring annotations that state
+    // the architecture outright.
+    if b.ends_with("application.java") {
+        return true;
+    }
+    if b.contains(".config.") || b.starts_with("tsconfig") {
+        return true;
+    }
+    // App-level config files: tauri.conf.json, postgresql.conf, httpd.conf.
+    if b.contains(".conf.") || b.ends_with(".conf") {
+        return true;
+    }
+    // Global stylesheets: style questions are answered by them, not by
+    // component-scoped styles.
+    let stem_ext = b.rsplit_once('.');
+    if let Some((stem, ext)) = stem_ext {
+        if matches!(ext, "css" | "less" | "scss" | "sass" | "styl") {
+            return matches!(
+                stem,
+                "main" | "global" | "app" | "index" | "style" | "styles" | "theme" | "variables"
+            );
+        }
+    }
+    false
+}
+
+fn basename_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Outcome of one hybrid search pass: the ranked results plus the set-level
+/// signals the callers need to interpret them.
+#[derive(Debug, Clone, Default)]
+pub struct SearchOutcome {
+    pub results: Vec<SearchResult>,
+    /// Head matches are weak — the sought functionality may live in another
+    /// repository. Only meaningful when `results` is non-empty.
+    pub weak_match: bool,
+    /// Exploratory-query regime ran: wider file coverage, skeletonized
+    /// excerpts.
+    pub broad: bool,
+    /// The window the caller should emit after post-processing (merge may
+    /// fuse spans; truncation happens after, so fused slots backfill from
+    /// the pool instead of shrinking the window).
+    pub emitted: usize,
+}
+
 pub fn search_hybrid(
     query: &str,
     encoder: &StaticEncoder,
@@ -1305,7 +1913,8 @@ pub fn search_hybrid(
     graph: Option<&DependencyGraph>,
     file_chunk_map: &HashMap<String, Vec<usize>>,
     path_stats: &PathStats,
-) -> Vec<SearchResult> {
+    path_semantic: Option<&PathSemanticIndex>,
+) -> SearchOutcome {
     let alpha_weight = resolve_alpha(query, alpha);
     let query_started = std::time::Instant::now();
     let mut last_mark = query_started;
@@ -1337,7 +1946,12 @@ pub fn search_hybrid(
     let query_embedding = match encoder.encode_single(&semantic_text) {
         Ok(e) => e,
         Err(_) => {
-            return search_bm25(query, bm25_index, chunks, top_k, selector);
+            return SearchOutcome {
+                results: search_bm25(query, bm25_index, chunks, top_k, selector),
+                weak_match: false,
+                broad: false,
+                emitted: top_k,
+            };
         }
     };
     mark("encode_query");
@@ -1347,6 +1961,21 @@ pub fn search_hybrid(
         .iter()
         .map(|&(idx, dist)| (idx, (1.0 - dist) as f64))
         .collect();
+    // Broad/focused regime (BCE two-pass, offline stand-in): a surface-broad
+    // query (no identifier-like token) whose head match is also semantically
+    // weak gets the exploratory rendering — wider window, skeletonized
+    // excerpts, manifest prior. A strong head keeps the focused pipeline
+    // regardless of surface shape, so "how is auth handled" over a repo that
+    // clearly answers it stays focused.
+    let weak_cosine = std::env::var("SEMBLE_WEAK_COSINE")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(WEAK_HEAD_COSINE);
+    let top_cosine = semantic_scores.values().copied().fold(0.0_f64, f64::max);
+    let weak_head = top_cosine < weak_cosine;
+    let broad = std::env::var("SEMBLE_BROAD").ok().as_deref() != Some("off")
+        && query_looks_broad(query)
+        && weak_head;
     let tokens = expand_query_tokens(&tokenize_query(query));
     // Lexical-evidence-adaptive semantic weight. BM25 only carries real
     // evidence when the query's matched tokens are RARE in the corpus
@@ -1613,20 +2242,67 @@ pub fn search_hybrid(
                 }
             }
             let qset: _HashSet<String> = qtokens.iter().cloned().collect();
-            let mut matches: Vec<(usize, usize)> = Vec::new();
+            // Config-shaped basenames (*.config.*, tsconfig*, *.conf.*, known
+            // manifests) ride the restricted pass regardless of extension —
+            // vite.config.ts / tailwind.config.cjs are config files even
+            // though .ts/.cjs are code extensions. `SEMBLE_CONFIG_SHAPE=off`
+            // restores the extension-only matcher.
+            let config_shape =
+                std::env::var("SEMBLE_CONFIG_SHAPE").ok().as_deref() != Some("off");
+            // Token specificity over the basename space: "cargo" appearing in
+            // one file name anchors far harder than "config" wallpapered
+            // across thirty. Inverse basename frequency weights every match.
+            let mut tok_files: HashMap<String, usize> = HashMap::new();
+            for path in file_chunk_map.keys() {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                let stem = name.rsplit_once('.').map(|(b, _)| b).unwrap_or(name);
+                let mut seen: _HashSet<String> = _HashSet::new();
+                for tok in crate::tokens::split_identifier(stem) {
+                    let t = tok.to_ascii_lowercase();
+                    if seen.insert(t.clone()) {
+                        *tok_files.entry(t).or_insert(0) += 1;
+                    }
+                }
+            }
+            let tok_weight = |tok: &str| -> f64 {
+                let n = tok_files.get(tok).copied().unwrap_or(0);
+                1.0 / (1.0 + n as f64)
+            };
+            let mut matches: Vec<(usize, f64)> = Vec::new();
             for (idx, chunk) in chunks.iter().enumerate() {
                 let fp = chunk.file_path.as_str();
                 let name = fp.rsplit('/').next().unwrap_or(fp);
-                if !exts.contains(&crate::ranking::penalties::path_extension(name)) {
+                let ext_matched = exts.contains(&crate::ranking::penalties::path_extension(name));
+                let shaped = config_shape && is_manifest_basename(name);
+                if !ext_matched && !shaped {
                     continue;
                 }
                 let stem = name.rsplit_once('.').map(|(b, _)| b).unwrap_or(name);
-                let overlap = crate::tokens::split_identifier(stem)
+                let mut score: f64 = crate::tokens::split_identifier(stem)
                     .into_iter()
                     .filter(|tok| qset.contains(&tok.to_ascii_lowercase()))
-                    .count();
-                if overlap > 0 {
-                    matches.push((idx, overlap));
+                    .map(|tok| tok_weight(&tok.to_ascii_lowercase()))
+                    .sum();
+                // Filename-as-anchor containment, config-shaped files only
+                // ("config" ⊂ "tsconfig" | "appconfig"): compound config
+                // names are the convention the exact-token matcher misses.
+                // Kept off the extension-matched family, where containment
+                // ("database" ⊂ "database_helper") mints noise matches.
+                if score <= 0.0 && shaped {
+                    let lower_stem = stem.to_ascii_lowercase();
+                    score = qtokens
+                        .iter()
+                        .filter(|t| t.len() >= 4 && lower_stem.contains(t.as_str()))
+                        .map(|t| tok_weight(t.as_str()))
+                        .sum();
+                }
+                // Same meta-dir guard as the rerank exemption: .github/*.yml
+                // sit inside the config alias family but are infrastructure,
+                // not the answer, unless the query names the infrastructure.
+                if score > 0.0 && (crate::ranking::penalties::meta_intent_query(query)
+                    || !crate::ranking::penalties::is_meta_dir_path(fp))
+                {
+                    matches.push((idx, score));
                 }
             }
             if std::env::var("SEMBLE_DEBUG_ARTIFACT").is_ok() {
@@ -1642,16 +2318,168 @@ pub fn search_hybrid(
                 );
             }
             if !matches.is_empty() {
-                matches.sort_by(|a, b| b.1.cmp(&a.1));
+                matches.sort_by(|a, b| {
+                    b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)
+                });
                 let best_combined = combined.values().copied().fold(0.0_f64, f64::max);
-                let floor = best_combined * ARTIFACT_INTENT_INJECT_FLOOR;
-                for &(idx, _) in matches.iter().take(5) {
-                    let entry = combined.entry(idx).or_insert(0.0);
+                let max_score = matches[0].1.max(1e-9);
+                for (idx, score) in matches.iter().take(5) {
+                    // Strength-scaled floor: the file the query names most
+                    // specifically enters highest; wallpaper-token matches
+                    // trail instead of tying with it.
+                    let floor = best_combined
+                        * ARTIFACT_INTENT_INJECT_FLOOR
+                        * (0.5 + 0.5 * (score / max_score));
+                    let entry = combined.entry(*idx).or_insert(0.0);
                     if *entry < floor {
                         *entry = floor;
                     }
                 }
             }
+        }
+    }
+
+    // Manifest prior (BCE manifestBoost): architecture / stack / config
+    // questions are answered by project manifests, tool configs and global
+    // stylesheets, yet those files never resemble the query text on any
+    // ranking path. When the query names that intent (or runs in broad
+    // regime), inject the head chunks of well-known manifest basenames at a
+    // floor of the current best score — same injection shape as the artifact
+    // pass above. Symbol-anchored queries keep exact lexical ownership.
+    if !is_symbol_query(query) && (broad || query_wants_structure(query)) && !file_chunk_map.is_empty()
+    {
+        let pooled_files: HashSet<&str> = combined
+            .keys()
+            .map(|&idx| chunks[idx].file_path.as_str())
+            .collect();
+        let best_combined = combined.values().copied().fold(0.0_f64, f64::max);
+        let mut manifests: Vec<(&String, &Vec<usize>)> = file_chunk_map
+            .iter()
+            .filter(|(path, _)| {
+                !pooled_files.contains(path.as_str())
+                    && is_manifest_basename(basename_of(path))
+            })
+            .collect();
+        // Deterministic order: two manifest files competing for the last slot
+        // must not be decided by HashMap iteration order.
+        manifests.sort_by(|a, b| a.0.cmp(b.0));
+        let floor = best_combined * MANIFEST_INJECT_FLOOR;
+        for (_, idxs) in manifests.into_iter().take(MANIFEST_INJECT_MAX) {
+            // Head chunk: file-leading context (imports, package metadata) is
+            // the stable answer to "which file".
+            let Some(&pick) = idxs.first() else {
+                continue;
+            };
+            if combined.contains_key(&pick) {
+                continue;
+            }
+            combined.insert(pick, floor);
+        }
+    }
+
+    // Path-recall backfill must run before the focused-view merge so the
+    // injected chunks ride the same downstream boost/aggregate pipeline.
+    // Two channels feed it: lexical path scores (query word vs path word,
+    // best-normalized) and semantic path-document scores (query embedding vs
+    // the per-file path doc, absolute-cosine pre-filtered then min-max). The
+    // semantic channel catches synonym-shaped misses ("print form template"
+    // vs ProxySendPrintForm.vue); the lexical channel keeps exact-name hits
+    // authoritative. Either channel clearing its bar recalls the file.
+    let path_recall_enabled = std::env::var("SEMBLE_PATH_RECALL").ok().as_deref() != Some("off");
+    let sem_path_scores: HashMap<String, f64> = if path_recall_enabled
+        && !is_symbol_query(query)
+        && path_semantic
+            .filter(|idx| !idx.paths.is_empty())
+            .is_some()
+    {
+        let idx = path_semantic.expect("checked Some above");
+        let min_cos = std::env::var("SEMBLE_PATH_SEM_MIN_COS")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(PATH_SEM_MIN_COSINE);
+        let raw = idx.scores_raw(&query_embedding);
+        let kept: Vec<(&String, f64)> = raw
+            .iter()
+            .filter(|(_, s)| **s >= min_cos)
+            .map(|(p, s)| (p, *s))
+            .collect();
+        if kept.is_empty() {
+            HashMap::new()
+        } else {
+            let (worst, best) = kept
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(mn, mx), (_, s)| {
+                    (mn.min(*s), mx.max(*s))
+                });
+            let span = (best - worst).max(1e-9);
+            kept
+                .iter()
+                .map(|(p, s)| ((*p).clone(), ((s - worst) / span).clamp(0.0, 1.0)))
+                .collect()
+        }
+    } else {
+        HashMap::new()
+    };
+    if path_recall_enabled && !is_symbol_query(query) && !file_chunk_map.is_empty() {
+        let min_score = std::env::var("SEMBLE_PATH_RECALL_MIN")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(PATH_RECALL_MIN_SCORE);
+        let floor_frac = std::env::var("SEMBLE_PATH_RECALL_FLOOR")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(PATH_RECALL_INJECT_FLOOR);
+        let pooled_files: std::collections::HashSet<&str> = combined
+            .keys()
+            .map(|&idx| chunks[idx].file_path.as_str())
+            .collect();
+        let best_combined = combined.values().copied().fold(0.0_f64, f64::max);
+        // Channel merge: max(lexical, semantic) per file.
+        let mut recall: HashMap<&str, f64> = HashMap::new();
+        let lex_scores = file_path_scores_with_stats(query, path_stats);
+        for (path, score) in &lex_scores {
+            *recall.entry(path.as_str()).or_insert(0.0) = *score;
+        }
+        for (path, score) in &sem_path_scores {
+            let slot = recall.entry(path.as_str()).or_insert(0.0);
+            if *score > *slot {
+                *slot = *score;
+            }
+        }
+        let mut injects: Vec<(&str, f64)> = recall
+            .iter()
+            .filter(|(path, score)| **score >= min_score && !pooled_files.contains(*path))
+            .map(|(p, s)| (*p, *s))
+            .collect();
+        // Strongest path match injects first.
+        injects.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        if std::env::var_os("SEMBLE_DEBUG_ARTIFACT").is_some() {
+            eprintln!(
+                "[path-recall] lex={} sem={} candidates={} injecting={:?}",
+                lex_scores.len(),
+                sem_path_scores.len(),
+                injects.len(),
+                injects
+                    .iter()
+                    .take(3)
+                    .map(|(p, s)| (*p, *s))
+                    .collect::<Vec<_>>()
+            );
+        }
+        for (path, score) in injects.into_iter().take(3) {
+            let Some(idxs) = file_chunk_map.get(path) else {
+                continue;
+            };
+            // Head chunk: file-leading context (imports, class header,
+            // first statement) is the stable answer to "which file".
+            let Some(&pick) = idxs.first() else {
+                continue;
+            };
+            if combined.contains_key(&pick) {
+                continue;
+            }
+            let floor = best_combined * floor_frac * score.max(0.5);
+            combined.insert(pick, floor);
         }
     }
 
@@ -1782,6 +2610,18 @@ pub fn search_hybrid(
                 .ok()
                 .and_then(|v| v.parse::<f64>().ok())
                 .unwrap_or(if long_query { 0.5 } else { 1.0 });
+            let sem_weight_override = std::env::var("SEMBLE_PATH_SEM_RERANK")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(PATH_SEM_WEIGHT);
+            let sem_path_score = if sem_weight_override > 0.0 {
+                sem_path_scores
+                    .get(chunks[idx].file_path.as_str())
+                    .copied()
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
             (
                 idx,
                 evidence
@@ -1798,7 +2638,8 @@ pub fn search_hybrid(
                             + ISSUE_PATH_WEIGHT * issue_path_score
                             + demo_penalty
                             + VERSION_PATH_WEIGHT * version_score
-                            + VERSION_VARIANT_PATH_WEIGHT * variant_score),
+                            + VERSION_VARIANT_PATH_WEIGHT * variant_score
+                            + PATH_SEM_WEIGHT * sem_path_score),
             )
         })
         .collect();
@@ -1811,7 +2652,35 @@ pub fn search_hybrid(
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
-    let ranked = rerank_topk(&combined, chunks, top_k.max(pool_floor), alpha_weight < 1.0, query);
+    // Broad regime widens the emitted window: exploratory queries need
+    // coverage across files, and the skeleton rendering below keeps each
+    // hit's token footprint small.
+    let top_k_eff = if broad {
+        (top_k.saturating_mul(BROAD_TOPK_MULT))
+            .min(BROAD_TOPK_CAP)
+            .max(top_k)
+    } else {
+        top_k
+    };
+    // The rerank pool carries DEDUP_POOL_EXTRA extra candidates so the dedup
+    // pass below backfills removals instead of shrinking the answer.
+    // The rerank pool carries DEDUP_POOL_EXTRA extra candidates so the dedup
+    // pass below backfills removals instead of shrinking the answer; with
+    // dedup disabled the historical pool size stands.
+    let dedup_on = std::env::var("SEMBLE_DEDUP").ok().as_deref() != Some("off");
+    let rerank_pool = if dedup_on {
+        top_k_eff.max(pool_floor).saturating_add(DEDUP_POOL_EXTRA)
+    } else {
+        top_k_eff.max(pool_floor)
+    };
+    let ranked = rerank_topk(
+        &combined,
+        chunks,
+        rerank_pool,
+        alpha_weight < 1.0,
+        query,
+        broad || query_wants_structure(query),
+    );
     mark("rerank");
 
     // zg-style channel provenance: which of the two fusion channels actually
@@ -1837,6 +2706,7 @@ pub fn search_hybrid(
                 score,
                 match_lines,
                 channels: channels_of(idx),
+                expansion: false,
             }
         })
         .collect();
@@ -1849,6 +2719,712 @@ pub fn search_hybrid(
     mark("refine");
 
     let mut results = filter_low_scores(results);
-    results.truncate(top_k.max(1));
-    results
+    results = dedup_near_duplicates(results);
+    // Return the pool, not the final window: the caller merges same-file
+    // spans first (fusing frees slots) and truncates to `emitted` afterwards,
+    // so the window always stays full of the next-best ranked entries.
+    let pool_extra = if dedup_on { DEDUP_POOL_EXTRA } else { 0 };
+    results.truncate(top_k_eff.max(1).saturating_add(pool_extra));
+    if broad {
+        // Broad answers are candidate lists, not deep dives: long excerpts
+        // shrink to skeletons (head + term-matching lines, elided runs cite
+        // their line range) so the token budget spreads across many files.
+        let terms = skeleton_terms(query);
+        for result in &mut results {
+            result.chunk.content = skeletonize(
+                &result.chunk.file_path,
+                result.chunk.start_line,
+                &result.chunk.content,
+                &terms,
+            );
+        }
+    }
+    // A semantically weak head means the query likely has no real answer in
+    // this codebase — surface that instead of letting weak matches imply the
+    // implementation was found. Symbol queries live on exact lexical evidence
+    // and CJK queries on an unreliable-for-cosine channel; both are exempt.
+    let weak_match = !results.is_empty()
+        && !is_symbol_query(query)
+        && !crate::tokens::contains_cjk_or_hangul(query)
+        && weak_head;
+    SearchOutcome {
+        results,
+        weak_match,
+        broad,
+        emitted: top_k_eff,
+    }
+}
+
+// --- One-hop structural expansion + related-symbol hints (BCE relate.go) ----
+
+/// Referenced definitions pulled into the result tail.
+const EXPANSION_MAX_REFS: usize = 4;
+/// Cross-file callers appended, one per file.
+const EXPANSION_MAX_CALLERS: usize = 3;
+/// Implementations of referenced types (bases bridge).
+const EXPANSION_MAX_IMPLS: usize = 2;
+/// Symbols shorter than this are too generic to seed expansion.
+const EXPANSION_MIN_SEED_LEN: usize = 4;
+/// A symbol invoked from more files than this is infrastructure-grade
+/// generic (a shared HTTP wrapper, a base response type) — pulling its
+/// definition into every search is repetitive noise.
+const EXPANSION_FANOUT_MAX: usize = 15;
+/// Head picks whose symbols seed the caller direction.
+const EXPANSION_SEED_LIMIT: usize = 6;
+
+/// Identifier-shaped tokens (≥3 chars, not starting with a digit) extracted
+/// from source text. Matching is exact against known symbol names, so
+/// language keywords are harmless.
+fn ident_tokens(content: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let bytes = content.as_bytes();
+    let mut start: Option<usize> = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        let is_ident = b == b'_' || b.is_ascii_alphanumeric();
+        if is_ident {
+            if start.is_none() {
+                start = Some(i);
+            }
+            continue;
+        }
+        if let Some(s) = start.take() {
+            if i - s >= 3 && !bytes[s].is_ascii_digit() {
+                out.insert(content[s..i].to_string());
+            }
+        }
+    }
+    if let Some(s) = start {
+        if bytes.len() - s >= 3 && !bytes[s].is_ascii_digit() {
+            out.insert(content[s..].to_string());
+        }
+    }
+    out
+}
+
+/// One-hop structural expansion appended after the ranked picks. Retrieval
+/// ranks chunks by query relevance, so definitions the picks depend on and
+/// sibling symbols on the same flow score poorly and get dropped. This pass
+/// closes the gap structurally instead of semantically, using the structured
+/// `symbols` / `calls` / `bases` fields the AST chunker already produced:
+///
+/// 1. referenced definitions: symbols the picks invoke that the corpus
+///    defines elsewhere — smallest defining chunk wins per symbol;
+/// 2. bases bridge: chunks implementing a referenced type (`bases` names it);
+/// 3. cross-file callers: chunks invoking the picks' own symbols, one per
+///    file, spread across layers.
+///
+/// Expansions are flagged `expansion` and appended at the tail where budget
+/// consumers can drop them freely. `SEMBLE_RELEX=off` disables.
+pub(crate) fn expand_relations(results: &mut Vec<SearchResult>, chunks: &[Chunk]) {
+    if std::env::var("SEMBLE_RELEX").ok().as_deref() == Some("off")
+        || results.is_empty()
+        || chunks.is_empty()
+    {
+        return;
+    }
+    // Symbol → smallest defining chunk (deterministic tie: lowest index).
+    let mut defs: HashMap<&str, (usize, usize)> = HashMap::new(); // sym -> (chunk idx, span)
+    for (i, chunk) in chunks.iter().enumerate() {
+        let span = chunk.end_line.saturating_sub(chunk.start_line) + 1;
+        for sym in &chunk.symbols {
+            if sym.len() < 3 {
+                continue;
+            }
+            match defs.get(sym.as_str()) {
+                Some(&(_, prev_span)) if prev_span <= span => {}
+                _ => {
+                    defs.insert(sym.as_str(), (i, span));
+                }
+            }
+        }
+    }
+    // File fanout over the corpus call graph: how many distinct files invoke
+    // a symbol. Memoization is unnecessary — one pass builds every count.
+    let mut fanout: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for chunk in chunks {
+        for call in &chunk.calls {
+            fanout
+                .entry(call.as_str())
+                .or_default()
+                .insert(chunk.file_path.as_str());
+        }
+    }
+    let picked_locations: HashSet<String> = results
+        .iter()
+        .map(|r| r.chunk.location())
+        .collect();
+    let picked_symbols: HashSet<&str> = results
+        .iter()
+        .flat_map(|r| r.chunk.symbols.iter().map(String::as_str))
+        .collect();
+    let tail_score = results
+        .iter()
+        .map(|r| r.score)
+        .fold(f64::MAX, f64::min)
+        * 0.5;
+
+    // (1) Referenced definitions. Frequency across the picks' `calls` ranks
+    // which dependencies the picked code actually leans on.
+    let mut ref_counts: HashMap<&str, usize> = HashMap::new();
+    for result in results.iter() {
+        for call in &result.chunk.calls {
+            if let Some((name, _)) = defs.get_key_value(call.as_str()) {
+                if !picked_symbols.contains(name) {
+                    *ref_counts.entry(*name).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    let mut referenced: Vec<(&str, usize)> = ref_counts.into_iter().collect();
+    referenced.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+
+    let mut added_locations: HashSet<String> = picked_locations;
+    let mut push_expansion = |idx: usize,
+                              added: &mut HashSet<String>,
+                              out: &mut Vec<SearchResult>,
+                              score: f64| {
+        let location = chunks[idx].location();
+        if added.contains(&location) {
+            return false;
+        }
+        added.insert(location);
+        out.push(SearchResult {
+            chunk: chunks[idx].clone(),
+            score,
+            match_lines: Vec::new(),
+            // `expansion: true` is the marker; channels stay None so the
+            // field keeps its fts/vector vocabulary.
+            channels: None,
+            expansion: true,
+        });
+        true
+    };
+
+    let mut added_refs = 0usize;
+    let mut bridge_names: HashSet<String> = HashSet::new();
+    for (sym, _) in &referenced {
+        if added_refs >= EXPANSION_MAX_REFS {
+            break;
+        }
+        // Genericity gate: a definition referenced across half the codebase
+        // is a utility every search would re-pull; the slot backfills with
+        // the next, more specific symbol.
+        if fanout.get(sym).is_some_and(|files| files.len() > EXPANSION_FANOUT_MAX) {
+            continue;
+        }
+        let Some(&(idx, _)) = defs.get(*sym) else {
+            continue;
+        };
+        if push_expansion(idx, &mut added_locations, results, tail_score) {
+            added_refs += 1;
+            bridge_names.insert((*sym).to_string());
+        }
+    }
+    for sym in results.iter().flat_map(|r| r.chunk.calls.iter()) {
+        if defs.contains_key(sym.as_str()) {
+            bridge_names.insert(sym.clone());
+        }
+    }
+
+    // (2) Bases bridge: layered codebases route calls through a trait or
+    // abstract base, so the picks reference the interface while the logic
+    // lives in an implementation chunk the picks never name.
+    let mut impls: Vec<(usize, usize)> = Vec::new(); // (chunk idx, matches)
+    for (i, chunk) in chunks.iter().enumerate() {
+        if added_locations.contains(&chunk.location()) || chunk.bases.is_empty() {
+            continue;
+        }
+        let matches = chunk
+            .bases
+            .iter()
+            .filter(|base| {
+                bridge_names.contains(base.as_str())
+                    && fanout
+                        .get(base.as_str())
+                        .is_none_or(|files| files.len() <= EXPANSION_FANOUT_MAX)
+            })
+            .count();
+        if matches > 0 {
+            impls.push((i, matches));
+        }
+    }
+    impls.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut added_impls = 0usize;
+    for (idx, _) in impls {
+        if added_impls >= EXPANSION_MAX_IMPLS {
+            break;
+        }
+        if push_expansion(idx, &mut added_locations, results, tail_score) {
+            added_impls += 1;
+        }
+    }
+
+    // (3) Cross-file callers of the picks' own symbols. One caller per file
+    // keeps the expansion spread across layers instead of piling onto one;
+    // generic seeds (fanout over the cap) are skipped outright.
+    let mut seeds: Vec<String> = Vec::new();
+    'seeds: for result in results.iter().take(EXPANSION_SEED_LIMIT) {
+        for sym in &result.chunk.symbols {
+            if sym.len() < EXPANSION_MIN_SEED_LEN
+                || fanout
+                    .get(sym.as_str())
+                    .is_some_and(|files| files.len() > EXPANSION_FANOUT_MAX)
+            {
+                continue;
+            }
+            if !seeds.contains(sym) {
+                seeds.push(sym.clone());
+            }
+            if seeds.len() >= EXPANSION_SEED_LIMIT {
+                break 'seeds;
+            }
+        }
+    }
+    if seeds.is_empty() {
+        return;
+    }
+    let covered_files: HashSet<String> = results
+        .iter()
+        .map(|r| r.chunk.file_path.clone())
+        .collect();
+    let mut callers: Vec<(usize, usize)> = Vec::new();
+    for (i, chunk) in chunks.iter().enumerate() {
+        if added_locations.contains(&chunk.location())
+            || covered_files.contains(chunk.file_path.as_str())
+        {
+            continue;
+        }
+        let matches = chunk
+            .calls
+            .iter()
+            .filter(|call| seeds.iter().any(|seed| seed.as_str() == call.as_str()))
+            .count();
+        if matches > 0 {
+            callers.push((i, matches));
+        }
+    }
+    callers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut used_files: HashSet<String> = covered_files;
+    let mut added_callers = 0usize;
+    for (idx, _) in callers {
+        if added_callers >= EXPANSION_MAX_CALLERS {
+            break;
+        }
+        let file = chunks[idx].file_path.clone();
+        if used_files.contains(&file) {
+            continue;
+        }
+        used_files.insert(file);
+        if push_expansion(idx, &mut added_locations, results, tail_score) {
+            added_callers += 1;
+        }
+    }
+}
+
+/// Symbols the selected context references and the corpus defines, but whose
+/// definitions did not make it into the output. Agents use these as grep
+/// leads instead of guessing names (BCE relatedSymbolHints).
+pub fn related_symbol_hints(
+    results: &[SearchResult],
+    chunks: &[Chunk],
+) -> Vec<crate::types::RelatedSymbol> {
+    const MAX_HINTS: usize = 8;
+    /// Symbols defined in more chunks than this (constructors `new`,
+    /// helpers `fixture`/`fmt`...) are vocabulary noise, not grep leads —
+    /// a lead must point at a place worth visiting.
+    const HINT_MAX_DEFS: usize = 4;
+    if results.is_empty() || chunks.is_empty() {
+        return Vec::new();
+    }
+    let shown_symbols: HashSet<&str> = results
+        .iter()
+        .flat_map(|r| r.chunk.symbols.iter().map(String::as_str))
+        .collect();
+    // First defining chunk per symbol with the declaration position inside
+    // its `symbols` list, so hints carry a real jump-to line.
+    let mut defs: HashMap<&str, (usize, usize)> = HashMap::new();
+    let mut def_counts: HashMap<&str, usize> = HashMap::new();
+    for (i, chunk) in chunks.iter().enumerate() {
+        for (pos, sym) in chunk.symbols.iter().enumerate() {
+            defs.entry(sym.as_str()).or_insert((i, pos));
+            *def_counts.entry(sym.as_str()).or_insert(0) += 1;
+        }
+    }
+    if defs.is_empty() {
+        return Vec::new();
+    }
+    // Reference counts over the shown content; definitions already covered by
+    // a shown span or shown symbol are excluded.
+    let mut refs: HashMap<String, usize> = HashMap::new();
+    for result in results {
+        for tok in ident_tokens(&result.chunk.content) {
+            if shown_symbols.contains(tok.as_str()) {
+                continue;
+            }
+            if defs.contains_key(tok.as_str()) {
+                *refs.entry(tok).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut ranked: Vec<(String, usize)> = refs.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let shown_spans: HashMap<&str, Vec<(usize, usize)>> = {
+        let mut m: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+        for r in results {
+            m.entry(r.chunk.file_path.as_str())
+                .or_default()
+                .push((r.chunk.start_line, r.chunk.end_line));
+        }
+        m
+    };
+    let mut out = Vec::new();
+    for (sym, _) in ranked {
+        if out.len() >= MAX_HINTS {
+            break;
+        }
+        // Genericity gate: a name declared all over the corpus (`new`,
+        // `fmt`, per-module helpers) leads nowhere specific.
+        if def_counts.get(sym.as_str()).copied().unwrap_or(0) > HINT_MAX_DEFS {
+            continue;
+        }
+        let Some(&(idx, pos)) = defs.get(sym.as_str()) else {
+            continue;
+        };
+        let def = &chunks[idx];
+        // A definition whose span is already inside a shown excerpt is not a
+        // lead — the agent has it.
+        if shown_spans
+            .get(def.file_path.as_str())
+            .is_some_and(|spans| {
+                spans.iter().any(|&(s, e)| {
+                    def.start_line >= s && def.end_line <= e
+                })
+            })
+        {
+            continue;
+        }
+        out.push(crate::types::RelatedSymbol {
+            name: sym.to_string(),
+            path: def.file_path.clone(),
+            line: def.symbol_lines.get(pos).copied().unwrap_or(def.start_line),
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod curation_tests {
+    use super::*;
+
+    fn result(content: &str, path: &str, start: usize, end: usize) -> SearchResult {
+        SearchResult {
+            chunk: Chunk::new(content.into(), path.into(), start, end, None),
+            score: 1.0,
+            match_lines: vec![],
+            channels: None,
+            expansion: false,
+        }
+    }
+
+    fn result_at<'a>(results: &'a [SearchResult], path: &str, start: usize) -> &'a SearchResult {
+        results
+            .iter()
+            .find(|r| r.chunk.file_path == path && r.chunk.start_line == start)
+            .unwrap_or_else(|| panic!("missing {path}:{start}"))
+    }
+
+    // --- near-duplicate dedup -------------------------------------------
+
+    #[test]
+    fn dedup_drops_byte_identical_content_at_different_paths() {
+        let results = vec![
+            result("same\nlines", "a/x.rs", 1, 2),
+            result("same\nlines", "b/x.rs", 1, 2),
+            result("different", "c/y.rs", 1, 1),
+        ];
+        let kept = dedup_near_duplicates(results);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].chunk.file_path, "a/x.rs");
+        assert_eq!(kept[1].chunk.file_path, "c/y.rs");
+    }
+
+    #[test]
+    fn dedup_caps_same_basename_near_copies_but_keeps_distinct_content() {
+        let base = "l1\nl2\nl3\nl4\nl5\nl6\n";
+        let variant = "l1\nl2\nl3\nl4\nl5\nl6 changed\n";
+        let results = vec![
+            result(base, "m1/pom.xml", 1, 7),
+            result(variant, "m2/pom.xml", 1, 7),
+            result("l1\nl2\nl3\nl4\nl5\nl6 other\n", "m3/pom.xml", 1, 7),
+            // Same basename, genuinely different content: untouched.
+            result("completely\ndifferent\nindex\nmodule\nfile\nhere\n", "m4/pom.xml", 1, 7),
+        ];
+        let kept = dedup_near_duplicates(results);
+        assert_eq!(kept.len(), 3, "third near-copy must defer, distinct content stays");
+        assert!(!kept.iter().any(|r| r.chunk.file_path == "m3/pom.xml"));
+    }
+
+    // --- adjacent-span merge + small-span padding ------------------------
+
+    fn file_lines(lines: Vec<String>) -> impl Fn(&str) -> Option<Vec<String>> {
+        move |_path| Some(lines.clone())
+    }
+
+    #[test]
+    fn merge_joins_close_spans_and_reslices_from_file_lines() {
+        let lines: Vec<String> = (1..=30)
+            .map(|i| {
+                if i == 6 {
+                    "gap between chunks".to_string()
+                } else {
+                    format!("line {i}")
+                }
+            })
+            .collect();
+        let results = vec![
+            result("line 2\nline 3\nline 4", "f.rs", 2, 4),
+            result("line 6\nline 7", "f.rs", 6, 7),
+            result("line 20\nline 21", "g.rs", 20, 21),
+        ];
+        let merged = merge_and_pad_spans(results, file_lines(lines));
+        assert_eq!(merged.len(), 2, "close spans fuse, distant stay");
+        let fused = result_at(&merged, "f.rs", 2);
+        assert_eq!(fused.chunk.end_line, 7);
+        assert!(fused.chunk.content.contains("gap between chunks"));
+        assert!(fused.chunk.content.starts_with("line 2"));
+        assert!(fused.chunk.content.ends_with("line 7"));
+    }
+
+    #[test]
+    fn small_spans_get_context_padding() {
+        let lines: Vec<String> = (1..=30).map(|i| format!("line {i}")).collect();
+        let results = vec![result("line 10\nline 11\nline 12", "f.rs", 10, 12)];
+        let merged = merge_and_pad_spans(results, file_lines(lines));
+        let padded = &merged[0].chunk;
+        assert_eq!(padded.start_line, 7);
+        assert_eq!(padded.end_line, 15);
+        assert!(padded.content.starts_with("line 7"));
+        assert!(padded.content.ends_with("line 15"));
+    }
+
+    #[test]
+    fn unreadable_files_keep_their_original_spans() {
+        let results = vec![
+            result("line 2\nline 3\nline 4", "f.rs", 2, 4),
+            result("line 6\nline 7", "f.rs", 6, 7),
+        ];
+        let merged = merge_and_pad_spans(results, |_| None);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].chunk.start_line, 2);
+        assert_eq!(merged[1].chunk.start_line, 6);
+    }
+
+    // --- skeletonization --------------------------------------------------
+
+    #[test]
+    fn skeletonize_keeps_head_term_lines_and_cites_omitted_ranges() {
+        let mut content = String::new();
+        for i in 1..=40 {
+            content.push_str(&match i {
+                15 => "let token = authToken();".to_string(),
+                _ => format!("filler line {i}"),
+            });
+            content.push('\n');
+        }
+        let terms = skeleton_terms("check authToken expiry");
+        let out = skeletonize("f.rs", 100, &content, &terms);
+        assert!(out.contains("filler line 1"));
+        assert!(out.contains("let token = authToken();"));
+        assert!(!out.contains("filler line 30"));
+        assert!(out.contains("... ("));
+        // The 2-line gap between the head and the term line survives literally
+        // (runs of <=2 lines are kept), so the single elided run is 16..40.
+        assert!(out.contains("filler line 14"));
+        assert!(out.contains("read f.rs:115-139"), "{out}");
+    }
+
+    #[test]
+    fn skeletonize_passes_short_or_termless_content_through() {
+        let short = "a\nb\n";
+        assert_eq!(skeletonize("f.rs", 1, short, &["a".into()]), short);
+        let long = "x\n".repeat(40);
+        assert_eq!(skeletonize("f.rs", 1, &long, &[]), long);
+    }
+
+    #[test]
+    fn skeleton_terms_include_cjk_bigrams_and_identifier_subwords() {
+        let terms = skeleton_terms("校验 authToken");
+        assert!(terms.contains(&"校验".to_string()));
+        assert!(terms.iter().any(|t| t == "auth" || t == "token"));
+    }
+
+    // --- broad regime heuristics + manifest prior -------------------------
+
+    #[test]
+    fn broad_detection_by_surface_shape() {
+        assert!(query_looks_broad("what is the overall architecture style"));
+        assert!(query_looks_broad("整体架构是什么风格"));
+        assert!(!query_looks_broad("how is loginWithEmail handled"));
+        assert!(!query_looks_broad("where is user_repo defined"));
+        assert!(!query_looks_broad("check tsconfig.json settings"));
+    }
+
+    #[test]
+    fn structural_intent_matches_bilingual_terms() {
+        assert!(query_wants_structure("项目技术栈是什么"));
+        assert!(query_wants_structure("how do the microservices communicate"));
+        assert!(!query_wants_structure("router config"), "bare config must not fire (BCE lesson)");
+        assert!(!query_wants_structure("sort users by name"));
+    }
+
+    #[test]
+    fn manifest_basenames_cover_ecosystem_conventions() {
+        assert!(is_manifest_basename("package.json"));
+        assert!(is_manifest_basename("Cargo.toml"));
+        assert!(is_manifest_basename("UserApplication.java"));
+        assert!(is_manifest_basename("application.yml"));
+        assert!(is_manifest_basename("theme.scss"));
+        assert!(is_manifest_basename("tsconfig.node.json"));
+        assert!(!is_manifest_basename("main.rs"));
+        assert!(!is_manifest_basename("button.css"), "component styles are not global");
+    }
+
+    // --- related-symbol hints ----------------------------------------------
+
+    #[test]
+    fn related_hints_list_referenced_but_unshown_definitions() {
+        let mut def = Chunk::new("struct AuthError;".into(), "err.rs".into(), 4, 6, None);
+        def.symbols = vec!["AuthError".into()];
+        def.symbol_lines = vec![4];
+        let shown_chunk = Chunk::new("handle AuthError here".into(), "main.rs".into(), 1, 2, None);
+        let results = vec![SearchResult {
+            chunk: shown_chunk,
+            score: 1.0,
+            match_lines: vec![],
+            channels: None,
+            expansion: false,
+        }];
+        let hints = related_symbol_hints(&results, &[def]);
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].name, "AuthError");
+        assert_eq!(hints[0].path, "err.rs");
+        assert_eq!(hints[0].line, 4);
+    }
+
+    #[test]
+    fn related_hints_exclude_covered_definitions() {
+        let mut def = Chunk::new("struct AuthError;".into(), "main.rs".into(), 1, 6, None);
+        def.symbols = vec!["AuthError".into()];
+        def.symbol_lines = vec![1];
+        let results = vec![result("handle AuthError here", "main.rs", 1, 6)];
+        assert!(related_symbol_hints(&results, &[def]).is_empty());
+    }
+
+    // --- one-hop structural expansion ---------------------------------------
+
+    fn chunk_with(
+        content: &str,
+        path: &str,
+        symbols: &[&str],
+        calls: &[&str],
+        bases: &[&str],
+    ) -> Chunk {
+        let mut c = Chunk::new(content.into(), path.into(), 1, 5, None);
+        c.symbols = symbols.iter().map(|s| s.to_string()).collect();
+        c.symbol_lines = symbols.iter().map(|_| 1).collect();
+        c.calls = calls.iter().map(|s| s.to_string()).collect();
+        c.bases = bases.iter().map(|s| s.to_string()).collect();
+        c
+    }
+
+    fn expansion_paths(results: &[SearchResult]) -> Vec<String> {
+        results
+            .iter()
+            .filter(|r| r.expansion)
+            .map(|r| r.chunk.file_path.clone())
+            .collect()
+    }
+
+    #[test]
+    fn expansion_pulls_smallest_referenced_def_impl_and_caller() {
+        let mut chunks = vec![
+            chunk_with("use UserRepo;", "svc.rs", &["UserService"], &["UserRepo"], &[]),
+            chunk_with("big def", "big_def.rs", &["UserRepo"], &[], &[]),
+            chunk_with("small def", "small_def.rs", &["UserRepo"], &[], &[]),
+            chunk_with("calls service", "caller.rs", &[], &["UserService"], &[]),
+            chunk_with("impl UserRepo", "impl.rs", &["UserRepoImpl"], &[], &["UserRepo"]),
+        ];
+        // "Smallest defining chunk wins" only bites when spans differ.
+        chunks[1].end_line = 60;
+        let mut results = vec![SearchResult {
+            chunk: chunks[0].clone(),
+            score: 1.0,
+            match_lines: vec![],
+            channels: None,
+            expansion: false,
+        }];
+        expand_relations(&mut results, &chunks);
+        let expansions = expansion_paths(&results);
+        // smallest def wins over the big one; impl bridge and cross-file caller ride along
+        assert!(expansions.contains(&"small_def.rs".to_string()), "{expansions:?}");
+        assert!(!expansions.contains(&"big_def.rs".to_string()));
+        assert!(expansions.contains(&"impl.rs".to_string()));
+        assert!(expansions.contains(&"caller.rs".to_string()));
+        assert_eq!(expansions.len(), 3);
+    }
+
+    #[test]
+    fn expansion_skips_infrastructure_grade_symbols() {
+        let mut chunks = vec![chunk_with(
+            "use shared_util;",
+            "svc.rs",
+            &["UserService"],
+            &["shared_util"],
+            &[],
+        )];
+        for i in 0..20 {
+            chunks.push(chunk_with(
+                "calls util",
+                &format!("gen{i}.rs"),
+                &[],
+                &["shared_util"],
+                &[],
+            ));
+        }
+        chunks.push(chunk_with("the util", "util.rs", &["shared_util"], &[], &[]));
+        let mut results = vec![SearchResult {
+            chunk: chunks[0].clone(),
+            score: 1.0,
+            match_lines: vec![],
+            channels: None,
+            expansion: false,
+        }];
+        expand_relations(&mut results, &chunks);
+        assert!(
+            expansion_paths(&results).is_empty(),
+            "a symbol invoked from 20 files is generic noise, not an expansion target"
+        );
+    }
+
+    #[test]
+    fn expansion_never_reseats_picked_chunks() {
+        let picked = chunk_with("calls helper", "a.rs", &["UserService"], &["helper"], &[]);
+        let def = chunk_with("the helper", "b.rs", &["helper"], &[], &[]);
+        let chunks = vec![picked.clone(), def];
+        let mut results = vec![SearchResult {
+            chunk: picked.clone(),
+            score: 1.0,
+            match_lines: vec![],
+            channels: None,
+            expansion: false,
+        }];
+        expand_relations(&mut results, &chunks);
+        assert_eq!(results.len(), 2, "the referenced def is new, the pick is never re-added");
+        assert_eq!(
+            results.iter().filter(|r| r.chunk.file_path == "a.rs").count(),
+            1,
+            "the picked chunk must appear exactly once"
+        );
+        assert_eq!(expansion_paths(&results), vec!["b.rs".to_string()]);
+    }
 }

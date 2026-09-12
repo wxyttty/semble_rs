@@ -73,6 +73,53 @@ pub struct SearchResult {
     /// never ran the fusion (e.g. find_related) — absence is the signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<String>,
+    /// One-hop structural expansion appended after the query-ranked picks
+    /// (a referenced definition, an implementation of a referenced trait, or
+    /// a cross-file caller): not a query match itself, it completes the call
+    /// chain. Sits at the tail so budget consumers can drop it freely.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub expansion: bool,
+}
+
+/// `skip_serializing_if` helper: expansion defaults to false and absence is
+/// the signal, same contract as `channels`.
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
+/// A symbol the selected context references and the corpus defines, but whose
+/// definition did not fit the output — a grep lead for the calling agent
+/// (BCE `related_symbols` parity).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RelatedSymbol {
+    pub name: String,
+    pub path: String,
+    pub line: usize,
+}
+
+/// Full search response: ranked hits plus the set-level context the caller
+/// needs to interpret them (grep leads, weak-match and broad-mode flags).
+/// `weak_match` states that the head matches are weak — the sought
+/// functionality may live in another repository; `broad` marks an
+/// exploratory-query rendering (skeletonized excerpts, wider file coverage).
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct SearchOutput {
+    pub results: Vec<SearchResult>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub related_symbols: Vec<RelatedSymbol>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub weak_match: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub broad: bool,
+}
+
+impl SearchOutput {
+    pub fn from_results(results: Vec<SearchResult>) -> Self {
+        Self {
+            results,
+            ..Default::default()
+        }
+    }
 }
 
 /// Whether the index behind a result set could have seen the current tree.

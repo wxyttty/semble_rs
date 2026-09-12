@@ -32,6 +32,75 @@ pub(crate) fn embedding_header(chunk: &Chunk) -> String {
     }
 }
 
+/// Rule-based file descriptions (BCE filedesc.go): for enumerable ecosystem
+/// file types the bridge sentence between a natural-language query and the
+/// file is fully determined by the file name — no model needed. Injected
+/// into the BM25 document only (not the embedding input, which would
+/// invalidate every cached vector) so "npm manifest" / "依赖清单" style
+/// queries can reach package.json & co, whose content shares no surface
+/// tokens with the question. The text is matchable vocabulary, unlike the
+/// measured-negative `sym:`-style prefixes below; without a query match it
+/// contributes nothing.
+fn file_description(path: &str) -> Option<&'static str> {
+    // Hot loop (per chunk at BM25 build): resolve the switch once.
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| {
+        std::env::var("SEMBLE_FILE_DESC").ok().as_deref() != Some("off")
+    }) {
+        return None;
+    }
+    let base = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    const BY_NAME: &[(&str, &str)] = &[
+        ("package.json", "npm package manifest: project metadata, dependencies and scripts"),
+        ("package-lock.json", "npm lockfile: resolved dependency versions"),
+        ("go.mod", "Go module definition: module path and dependency requirements"),
+        ("go.sum", "Go module checksums for dependency verification"),
+        ("cargo.toml", "Rust crate manifest: package metadata and dependencies"),
+        ("cargo.lock", "Rust lockfile: resolved dependency versions"),
+        ("pyproject.toml", "Python project manifest: build system, dependencies and tool configuration"),
+        ("requirements.txt", "Python dependency list"),
+        ("poetry.lock", "Python Poetry lockfile: resolved dependency versions"),
+        ("composer.json", "PHP Composer manifest: package metadata and dependencies"),
+        ("pom.xml", "Maven project manifest: modules, dependencies and build plugins"),
+        ("build.gradle", "Gradle build script: dependencies and build configuration"),
+        ("build.gradle.kts", "Gradle Kotlin build script: dependencies and build configuration"),
+        ("settings.gradle", "Gradle settings: project modules"),
+        ("settings.gradle.kts", "Gradle Kotlin settings: project modules"),
+        ("gemfile", "Ruby gem dependency manifest"),
+        ("mix.exs", "Elixir Mix project manifest"),
+        ("makefile", "Make build and task automation targets"),
+        ("justfile", "Just task runner recipes"),
+        ("dockerfile", "container image build instructions"),
+        ("docker-compose.yml", "multi-container orchestration configuration"),
+        ("compose.yaml", "multi-container orchestration configuration"),
+        ("compose.yml", "multi-container orchestration configuration"),
+        (".env.example", "environment variable template listing required configuration"),
+        ("nginx.conf", "Nginx web server configuration"),
+        ("application.yml", "application runtime configuration: profiles, service wiring, timeouts"),
+        ("application.yaml", "application runtime configuration: profiles, service wiring, timeouts"),
+        ("application.properties", "application runtime configuration: profiles, service wiring, timeouts"),
+        ("bootstrap.yml", "application bootstrap configuration: config server, registry"),
+        ("bootstrap.yaml", "application bootstrap configuration: config server, registry"),
+        ("bootstrap.properties", "application bootstrap configuration: config server, registry"),
+        ("tsconfig.json", "TypeScript compiler configuration"),
+        ("readme.md", "project overview and usage documentation"),
+        ("readme", "project overview and usage documentation"),
+        ("changelog.md", "release change history"),
+    ];
+    if let Some((_, desc)) = BY_NAME.iter().find(|(name, _)| *name == base) {
+        return Some(desc);
+    }
+    // Spring Boot entry points carry the framework wiring annotations that
+    // state the architecture outright.
+    if base.ends_with("application.java") {
+        return Some("Spring Boot application entry point: framework wiring and service configuration");
+    }
+    if base.starts_with("tsconfig") {
+        return Some("TypeScript compiler configuration");
+    }
+    None
+}
+
 pub(crate) fn enrich_for_bm25_for_cache(chunk: &Chunk) -> String {
     // Structured header (language / declared symbols / called names), in the
     // spirit of upstream elastic semantic-code-search-indexer's
@@ -71,7 +140,13 @@ pub(crate) fn enrich_for_bm25_for_cache(chunk: &Chunk) -> String {
         .cloned()
         .collect::<Vec<_>>()
         .join(" ");
-    format!("{} {stem} {stem} {dir_text}", chunk.content)
+    // Known manifest/config basenames get their bridge sentence prepended so
+    // natural-language queries meet them in the lexical channel; everything
+    // else keeps the exact historical document shape.
+    match file_description(&chunk.file_path) {
+        Some(desc) => format!("{desc} {} {stem} {stem} {dir_text}", chunk.content),
+        None => format!("{} {stem} {stem} {dir_text}", chunk.content),
+    }
 }
 
 /// Work produced for one file: its chunks plus an optional graph node

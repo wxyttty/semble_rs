@@ -369,7 +369,9 @@ fn text_result(value: Value) -> Value {
 }
 
 /// One query group's MCP payload: projected results (with optional
-/// surrounding-source context) plus the telemetry record for that query.
+/// surrounding-source context), the set-level interpretation fields
+/// (related_symbols / weak_match / broad), plus the telemetry record for
+/// that query.
 fn mcp_group_payload(
     index: &SembleIndex,
     repo: &str,
@@ -377,8 +379,9 @@ fn mcp_group_payload(
     top_k: usize,
     elapsed_ms: u128,
     context_lines: usize,
-    results: &[crate::types::SearchResult],
+    output: &crate::types::SearchOutput,
 ) -> Value {
+    let results = &output.results;
     let record_id = record_search("mcp", repo, query, top_k, elapsed_ms, results);
     // Context is attached only when requested, so a zero-context response is
     // byte-identical to the pre-context shape.
@@ -399,7 +402,25 @@ fn mcp_group_payload(
     } else {
         serde_json::to_value(results).unwrap_or(serde_json::json!([]))
     };
-    json!({ "record_id": record_id, "query": query, "results": json_results })
+    let mut payload = json!({ "record_id": record_id, "query": query, "results": json_results });
+    if let Some(obj) = payload.as_object_mut() {
+        // Grep leads: referenced here, defined in this codebase, not shown.
+        if !output.related_symbols.is_empty() {
+            obj.insert(
+                "related_symbols".to_string(),
+                serde_json::to_value(&output.related_symbols).unwrap_or(serde_json::json!([])),
+            );
+        }
+        // Stated only when true, so absence is the signal — same contract as
+        // the freshness/skip fields.
+        if output.weak_match {
+            obj.insert("weak_match".to_string(), json!(true));
+        }
+        if output.broad {
+            obj.insert("broad".to_string(), json!(true));
+        }
+    }
+    payload
 }
 
 fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value> {
@@ -484,14 +505,19 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
             let fuse = args.get("fuse").and_then(Value::as_bool).unwrap_or(false);
             let mut groups: Vec<Value> = Vec::new();
             let mut lists: Vec<Vec<crate::types::SearchResult>> = Vec::new();
+            // (weak_match, broad) per group; the fused payload needs them
+            // because fusion re-picks from per-group result lists.
+            let mut group_flags: Vec<(bool, bool)> = Vec::new();
             for q in &all_queries {
                 let group_started = Instant::now();
-                let results = crate::search::fit_results_to_line_budget(
-                    index.search(q, top_k.max(1), None, scope.as_ref()),
+                let mut output = index.search(q, top_k.max(1), None, scope.as_ref());
+                output.results = crate::search::fit_results_to_line_budget(
+                    std::mem::take(&mut output.results),
                     line_budget.unwrap_or(0),
                 );
                 let elapsed = group_started.elapsed().as_millis();
-                lists.push(results.clone());
+                group_flags.push((output.weak_match, output.broad));
+                lists.push(output.results.clone());
                 groups.push(mcp_group_payload(
                     index,
                     &repo,
@@ -499,7 +525,7 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                     top_k,
                     elapsed,
                     context_lines,
-                    &results,
+                    &output,
                 ));
             }
             // Restore before ANY early-return path can observe the depth knob.
@@ -513,10 +539,28 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 // Scores are per-group normalised, so the merged list is built
                 // from ranks, not from the raw numbers.
                 let merged = crate::search::fuse_groups(&lists, top_k.max(1));
+                // Fusion re-picks spans, so the grep leads are recomputed
+                // against the merged list.
+                let related = crate::search::related_symbol_hints(&merged, index.chunks());
+                let weak_match =
+                    group_flags.iter().all(|&(weak, _)| weak) && !merged.is_empty();
+                let broad = group_flags.iter().any(|&(_, broad)| broad);
                 let elapsed = started.elapsed().as_millis();
                 let joined = all_queries.join(" + ");
-                let mut one =
-                    mcp_group_payload(index, &repo, &joined, top_k, elapsed, context_lines, &merged);
+                let mut one = mcp_group_payload(
+                    index,
+                    &repo,
+                    &joined,
+                    top_k,
+                    elapsed,
+                    context_lines,
+                    &crate::types::SearchOutput {
+                        related_symbols: related,
+                        weak_match,
+                        broad,
+                        results: merged,
+                    },
+                );
                 one["queries"] = json!(all_queries);
                 one
             } else {

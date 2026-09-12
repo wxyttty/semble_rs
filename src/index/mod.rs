@@ -9,7 +9,7 @@ use anyhow::{bail, Context, Result};
 use crate::bm25::Bm25Index;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
-use crate::ranking::paths::{build_path_stats, PathStats};
+use crate::ranking::paths::{build_path_semantic_index, build_path_stats, PathSemanticIndex, PathStats};
 use crate::search::search_hybrid;
 use crate::stats::save_search_stats;
 use crate::types::{CallType, Chunk, Freshness, IndexStats, SearchResult, SkippedFiles};
@@ -44,6 +44,9 @@ pub struct SembleIndex {
     file_stamps: Vec<crate::index::cache::FileStamp>,
     /// Index-time corpus statistics for query-time path scoring.
     path_stats: PathStats,
+    /// Per-file embeddings of expanded path documents: the semantic half of
+    /// path recall (see `PathSemanticIndex`).
+    path_semantic: PathSemanticIndex,
     /// Whether this index was verified against the working tree when it was
     /// loaded. Warm MCP entries can be older than that; see `freshness()`.
     freshness: Freshness,
@@ -228,11 +231,15 @@ impl SembleIndex {
             let sidecars_started = Instant::now();
             let bm25_path = cache::bm25_sidecar_path(&cache_path);
             let emb_path = cache::embeddings_sidecar_path(&cache_path);
+            let pathdoc_path = cache::pathdocs_sidecar_path(&cache_path);
             let (count, dim) = (payload.embedding_count, payload.embedding_dim);
             let loaded_bm25 = std::thread::scope(|scope| {
                 let h_bm25 = scope.spawn(|| Bm25Index::load_binary(&bm25_path));
                 h_bm25.join().unwrap_or(None)
             });
+            // Self-describing (n + dim header), read after the payload so a
+            // mismatched/stale sidecar can be rebuilt from chunks below.
+            let loaded_pathdocs = PathSemanticIndex::load_sidecar(&pathdoc_path);
             if timing {
                 eprintln!(
                     "[semble_rs timing] warm_sidecars_parallel={}ms bytes={}",
@@ -265,13 +272,21 @@ impl SembleIndex {
                 loaded_bm25,
                 expansion,
                 payload.files.clone(),
+                loaded_pathdocs,
             ))
         });
 
-        let (bm25_index, semantic_index, chunks, graph, cjk_expansion, stamp_files) =
-            if let Some((chunks, semantic_index, graph, loaded_bm25, expansion, stamp_files)) =
-                cached
-            {
+        let (
+            bm25_index,
+            semantic_index,
+            chunks,
+            graph,
+            cjk_expansion,
+            stamp_files,
+            warm_pathdocs,
+        ) = if let Some((chunks, semantic_index, graph, loaded_bm25, expansion, stamp_files, warm_pathdocs)) =
+            cached
+        {
                 if timing {
                     eprintln!("[semble_rs timing] disk_cache_hit=1");
                 }
@@ -301,6 +316,7 @@ impl SembleIndex {
                     graph,
                     expansion,
                     stamp_files,
+                    warm_pathdocs,
                 )
             } else {
                 if timing {
@@ -367,6 +383,7 @@ impl SembleIndex {
                     graph,
                     mined_cjk,
                     stamp.clone().unwrap_or_default(),
+                    None,
                 )
             };
 
@@ -390,6 +407,16 @@ impl SembleIndex {
         }
 
         let path_stats = build_path_stats(&chunks);
+        // Warm runs reuse the persisted vectors; cold runs (or a missing/
+        // unreadable sidecar) encode one path document per unique file.
+        let path_semantic = match warm_pathdocs {
+            Some(idx) => idx,
+            None => {
+                let built = build_path_semantic_index(&chunks, &encoder);
+                let _ = built.save_sidecar(&cache::pathdocs_sidecar_path(&cache_path));
+                built
+            }
+        };
 
         // The stamp walk is what makes a claim about the tree verifiable: no
         // stamp list means no later check can prove the index is current.
@@ -412,6 +439,7 @@ impl SembleIndex {
             graph,
             cjk_expansion,
             path_stats,
+            path_semantic,
             freshness,
         })
     }
@@ -450,9 +478,15 @@ impl SembleIndex {
     /// each query bigram that appears in the co-occurrence table contributes
     /// its strongest partner identifiers, appended to the query text so every
     /// downstream channel (BM25, semantic, path scoring) sees them.
-    fn expand_cjk_query(&self, query: &str) -> String {
+    /// Returns (expanded query, projection query). The expanded text keeps
+    /// corpus-mined Latin tokens glued to the CJK query for BM25; the
+    /// projection is those tokens alone. Mean-pooled embeddings dilute
+    /// tail-appended tokens inside a long CJK query, so the projection is
+    /// issued as its own facet (rank-vote fusion) where an all-English
+    /// vector can align with English identifiers and path documents.
+    fn expand_cjk_query(&self, query: &str) -> (String, Option<String>) {
         if self.cjk_expansion.is_empty() || !query.chars().any(crate::tokens::is_cjk_char) {
-            return query.to_string();
+            return (query.to_string(), None);
         }
         let lookup: std::collections::HashMap<&str, &[String]> = self
             .cjk_expansion
@@ -473,9 +507,10 @@ impl SembleIndex {
             }
         }
         if extra.is_empty() {
-            return query.to_string();
+            return (query.to_string(), None);
         }
-        format!("{query} {}", extra.join(" "))
+        let projection = extra.join(" ");
+        (format!("{query} {projection}"), Some(projection))
     }
     pub fn search(
         &self,
@@ -483,9 +518,9 @@ impl SembleIndex {
         top_k: usize,
         alpha: Option<f64>,
         scope: Option<&crate::scope::QueryScope>,
-    ) -> Vec<SearchResult> {
+    ) -> crate::types::SearchOutput {
         if self.chunks.is_empty() || query.trim().is_empty() {
-            return Vec::new();
+            return crate::types::SearchOutput::default();
         }
         // A scope that matched nothing stays empty: collapsing it to `None`
         // would silently answer a question about files the caller excluded.
@@ -499,35 +534,126 @@ impl SembleIndex {
                     .map(|(i, _)| i)
                     .collect();
                 if ids.is_empty() {
-                    return Vec::new();
+                    return crate::types::SearchOutput::default();
                 }
                 Some(ids)
             }
             None => None,
         };
-        let query = self.expand_cjk_query(query);
+        let (query, cjk_projection) = self.expand_cjk_query(&query);
         // Query-side spelling correction against the live BM25 vocabulary
         // (natural-language queries only; see correct_spelling).
         let query = crate::search::correct_spelling(&query, &self.bm25_index);
 
         let selector_ref = selector.as_deref();
 
-        let results = search_hybrid(
-            &query,
-            &self.encoder,
-            &self.semantic_index,
-            &self.bm25_index,
-            &self.chunks,
-            top_k,
-            alpha,
-            selector_ref,
-            Some(&self.graph),
-            &self.file_mapping,
-            &self.path_stats,
-        );
+        // Multi-clause queries run once per facet and fuse by rank votes
+        // (OCE planner parity): the full query keeps its own pass, each
+        // sentence/sub-clause adds an independent angle so a facet like
+        // `catalogNo` can reach the mapper XML the pooled query misses.
+        let facets = crate::search::split_query_facets(&query);
+        // The CJK projection rides as one more facet: an all-English query
+        // that can actually align with identifiers and path documents.
+        let mut facets = facets;
+        // The projection obeys the same master switch as other facets, and
+        // symbol-anchored queries never take it: additive queries only
+        // dilute exact lexical evidence. is_symbol_query's identifier
+        // regexes miss mixed CJK queries ("\`auth_start_login\` 的完整调用
+        // 链…"), so a literal backtick check guards that case too (measured:
+        // cc-switch Q42 top1 flipped until this guard).
+        let facets_enabled = std::env::var("SEMBLE_FACETS").ok().as_deref() != Some("off");
+        if let Some(proj) = cjk_projection {
+            if facets_enabled
+                && !query.contains('`')
+                && !crate::ranking::boosting::is_symbol_query(&query)
+                && !facets.iter().any(|f| f == &proj)
+            {
+                facets.push(proj);
+            }
+        }
+        let results = if facets.len() > 1 {
+            let mut weak_match = false;
+            let mut broad = false;
+            let mut emitted = top_k;
+            let groups: Vec<Vec<SearchResult>> = facets
+                .iter()
+                .enumerate()
+                .map(|(facet_no, facet)| {
+                    let outcome = search_hybrid(
+                        facet,
+                        &self.encoder,
+                        &self.semantic_index,
+                        &self.bm25_index,
+                        &self.chunks,
+                        top_k,
+                        alpha,
+                        selector_ref,
+                        Some(&self.graph),
+                        &self.file_mapping,
+                        &self.path_stats,
+                        Some(&self.path_semantic),
+                    );
+                    // The full query is facet 0; only its head-weakness verdict
+                    // counts — a short facet clause scoring low proves nothing.
+                    if facet_no == 0 {
+                        weak_match = outcome.weak_match;
+                    }
+                    broad |= outcome.broad;
+                    emitted = emitted.max(outcome.emitted);
+                    outcome.results
+                })
+                .collect();
+            // Fuse at pool depth; the emitted-window cut happens after merge.
+            let fused = crate::search::fuse_groups(&groups, emitted.max(1) + 8);
+            (fused, weak_match, broad, emitted)
+        } else {
+            let outcome = search_hybrid(
+                &query,
+                &self.encoder,
+                &self.semantic_index,
+                &self.bm25_index,
+                &self.chunks,
+                top_k,
+                alpha,
+                selector_ref,
+                Some(&self.graph),
+                &self.file_mapping,
+                &self.path_stats,
+                Some(&self.path_semantic),
+            );
+            (outcome.results, outcome.weak_match, outcome.broad, outcome.emitted)
+        };
+        let (mut results, weak_match, broad, emitted) = results;
+
+        // Adjacent spans of one file merge and tiny spans get padded from the
+        // real file (unreadable files keep their original spans untouched).
+        // Merging runs BEFORE the emitted-window cut: fused spans free slots
+        // that backfill from the next-best ranked entries — truncating first
+        // would shrink the window instead and let tail expansions leak into
+        // it (measured: call-chain heads pushed out of top-10).
+        let root = self.root.clone();
+        let mut results = crate::search::merge_and_pad_spans(results, |rel_path| {
+            let root = root.as_ref()?;
+            let raw = std::fs::read_to_string(root.join(rel_path)).ok()?;
+            Some(
+                raw.lines()
+                    .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+                    .collect(),
+            )
+        });
+        results.truncate(emitted.max(1));
+        // One-hop structural expansion rides at the tail, beyond the emitted
+        // window, where budget consumers can drop it freely.
+        crate::search::expand_relations(&mut results, &self.chunks);
+        let related_symbols = crate::search::related_symbol_hints(&results, &self.chunks);
 
         save_search_stats(&results, CallType::Search, &self.file_sizes);
-        results
+        crate::types::SearchOutput {
+            results,
+            related_symbols,
+            weak_match,
+            broad,
+        }
     }
 
     /// Resolve an exact name to the chunks that declare, call, implement or
@@ -761,6 +887,7 @@ impl SembleIndex {
                 score: 1.0,
                 match_lines: Vec::new(),
                 channels: None,
+                expansion: false,
             })
             .collect()
     }
@@ -789,6 +916,7 @@ impl SembleIndex {
                 score: (1.0 - dist) as f64,
                 match_lines: vec![],
                 channels: Some("vector".to_string()),
+                expansion: false,
             })
             .collect();
 

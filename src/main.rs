@@ -643,7 +643,7 @@ fn main() {
                 resolve_scope(&content, include_text_files),
                 model.as_deref(),
             );
-            let results = index.search(task.as_str(), top_k, None, None);
+            let results = index.search(task.as_str(), top_k, None, None).results;
             let report = build_plan(&task, &path, top_k, &results);
 
             if json {
@@ -733,7 +733,7 @@ fn main() {
                 if text.is_empty() {
                     continue;
                 }
-                let results = index.search(text, top_k, None, None);
+                let results = index.search(text, top_k, None, None).results;
                 let docs: Vec<&str> = results.iter().map(|r| r.chunk.file_path.as_str()).collect();
                 let qid = v.get("qid").and_then(|x| x.as_str()).unwrap_or("");
                 let scored: Vec<_> = results
@@ -794,7 +794,7 @@ fn main() {
             // One search per query. Scores are only comparable inside a single
             // candidate set, so repeated queries stay separate groups unless
             // --fuse asks for rank-based fusion across them.
-            let mut groups: Vec<(String, Vec<SearchResult>)> = Vec::new();
+            let mut groups: Vec<(String, semble::types::SearchOutput)> = Vec::new();
             let mut all_queries = vec![query.clone()];
             for extra in &also {
                 if !extra.trim().is_empty() && !all_queries.contains(extra) {
@@ -803,8 +803,9 @@ fn main() {
             }
             for query in &all_queries {
                 let started = Instant::now();
-                let results = semble::search::fit_results_to_line_budget(
-                    index.search(query.as_str(), top_k, None, scope_ref),
+                let mut output = index.search(query.as_str(), top_k, None, scope_ref);
+                output.results = semble::search::fit_results_to_line_budget(
+                    std::mem::take(&mut output.results),
                     line_budget.unwrap_or(0),
                 );
                 let _ = record_search(
@@ -813,16 +814,27 @@ fn main() {
                     query,
                     top_k,
                     started.elapsed().as_millis(),
-                    &results,
+                    &output.results,
                 );
-                groups.push((query.clone(), results));
+                groups.push((query.clone(), output));
             }
             if fuse && groups.len() > 1 {
                 let lists: Vec<Vec<SearchResult>> =
-                    groups.into_iter().map(|(_, results)| results).collect();
+                    groups.iter().map(|(_, o)| o.results.clone()).collect();
+                let fused = semble::search::fuse_groups(&lists, top_k);
+                // Fusion re-picks spans across groups, so the grep leads are
+                // recomputed against the merged list.
+                let related = semble::search::related_symbol_hints(&fused, index.chunks());
+                let weak_match = groups.iter().all(|(_, o)| o.weak_match) && !fused.is_empty();
+                let broad = groups.iter().any(|(_, o)| o.broad);
                 groups = vec![(
                     "fused".to_string(),
-                    semble::search::fuse_groups(&lists, top_k),
+                    semble::types::SearchOutput {
+                        results: fused,
+                        related_symbols: related,
+                        weak_match,
+                        broad,
+                    },
                 )];
             }
             let trust = index_trust_line(index.freshness(), index.skipped_files());
@@ -848,8 +860,33 @@ fn main() {
                 // Stated once for the whole run, not per group.
                 println!("{trust}\n");
             }
-            for (group_no, (query, group_results)) in groups.iter().enumerate() {
-                let results = project_results(group_results, detail.as_deref().unwrap_or("full"));
+            for (group_no, (query, group_output)) in groups.iter().enumerate() {
+                let results =
+                    project_results(&group_output.results, detail.as_deref().unwrap_or("full"));
+                // Set-level interpretation notes (BCE self-reporting): a weak
+                // head means the sought functionality may not live here, and
+                // broad mode trades depth for coverage. Human modes print to
+                // stdout; machine modes keep stdout byte-stable (pipes,
+                // diff-based evals) and route the notes to stderr.
+                for (flag, note) in [
+                    (
+                        group_output.weak_match,
+                        "Note: no strongly matching code was found for this query. The fragments below are weak matches - the functionality you are looking for may not be implemented in this codebase (it could live in another repository or service).",
+                    ),
+                    (
+                        group_output.broad,
+                        "Note: exploratory query - long excerpts are skeletonized; read the cited file paths and line ranges for full detail.",
+                    ),
+                ] {
+                    if !flag {
+                        continue;
+                    }
+                    if machine {
+                        eprintln!("{note}");
+                    } else {
+                        println!("{note}\n");
+                    }
+                }
                 // Optional surrounding-source context: read on demand from disk,
                 // never indexed. Keyed by chunk location for the render helpers.
                 let context_map = if context_lines > 0 {
@@ -913,6 +950,21 @@ fn main() {
                         format_results(&format!("Search results for: {query:?}"), &results)
                     );
                     print_context_appendix(&results, context_map.as_ref());
+                }
+                // Grep leads (BCE related_symbols): symbols the shown context
+                // references and this codebase defines, but does not display.
+                if !group_output.related_symbols.is_empty() {
+                    let mut section = String::from(
+                        "Related symbols (referenced above, defined in this codebase - search for them to explore further):\n",
+                    );
+                    for hint in &group_output.related_symbols {
+                        section.push_str(&format!("  - {} ({}:{})\n", hint.name, hint.path, hint.line));
+                    }
+                    if machine {
+                        eprint!("{section}");
+                    } else {
+                        print!("{section}");
+                    }
                 }
             }
         }
@@ -1007,6 +1059,7 @@ fn project_results(results: &[SearchResult], detail: &str) -> Vec<SearchResult> 
             channels: r.channels.clone(),
             chunk,
             score: r.score,
+            expansion: r.expansion,
             match_lines: r
                 .match_lines
                 .iter()
@@ -1275,6 +1328,7 @@ fn stripped_results(results: &[SearchResult]) -> Vec<SearchResult> {
                 score: r.score,
                 match_lines: r.match_lines.clone(),
                 channels: r.channels.clone(),
+                expansion: r.expansion,
             }
         })
         .collect()
