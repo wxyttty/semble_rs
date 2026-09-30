@@ -2257,12 +2257,19 @@ pub fn search_hybrid(
     let artifact_exts = crate::ranking::penalties::artifact_intent_extensions(query).or(alias_exts);
     if let Some(exts) = artifact_exts {
         if !tokens.is_empty() {
+            // Scope discipline (see the path-recall filter above): the
+            // restricted artifact pass builds its own mask and must
+            // intersect it with the query scope's, or an excluded file
+            // re-enters through its extension.
+            let scope_mask = selector_to_mask(selector, chunks.len());
             let mut mask = vec![false; chunks.len()];
             for (idx, chunk) in chunks.iter().enumerate() {
                 if exts.contains(&crate::ranking::penalties::path_extension(
                     chunk.file_path.as_str(),
                 )) {
-                    mask[idx] = true;
+                    mask[idx] = scope_mask
+                        .as_deref()
+                        .is_none_or(|sm| sm[idx]);
                 }
             }
             // Filename stems carry the strongest signal for artifact queries
@@ -2486,9 +2493,25 @@ pub fn search_hybrid(
                 *slot = *score;
             }
         }
+        // Scope discipline: a query scope (globs/langs) must make excluded
+        // files invisible to every channel. Path recall injects by file
+        // path, bypassing the chunk-index selector the other channels honor
+        // — filter its candidates against the selector's allowed paths
+        // (measured: --glob '!auth.py' still injected auth.py via a 1.0
+        // path score).
+        let scoped_paths: Option<std::collections::HashSet<&str>> = selector.map(|allowed| {
+            allowed
+                .iter()
+                .map(|&idx| chunks[idx].file_path.as_str())
+                .collect()
+        });
         let mut injects: Vec<(&str, f64)> = recall
             .iter()
-            .filter(|(path, score)| **score >= min_score && !pooled_files.contains(*path))
+            .filter(|(path, score)| {
+                **score >= min_score
+                    && !pooled_files.contains(*path)
+                    && scoped_paths.as_ref().is_none_or(|ok| ok.contains(*path))
+            })
             .map(|(p, s)| (*p, *s))
             .collect();
         // Strongest path match injects first.
