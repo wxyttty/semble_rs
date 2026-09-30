@@ -705,7 +705,7 @@ impl SembleIndex {
         results.truncate(emitted.max(1));
         // One-hop structural expansion rides at the tail, beyond the emitted
         // window, where budget consumers can drop it freely.
-        crate::search::expand_relations(&mut results, &self.chunks);
+        crate::search::expand_relations(&mut results, &self.chunks, selector.as_deref());
         let related_symbols = crate::search::related_symbol_hints(&results, &self.chunks);
 
         save_search_stats(&results, CallType::Search, &self.file_sizes);

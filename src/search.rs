@@ -549,7 +549,12 @@ fn ascii_ci_contains(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
-fn boost_sibling_chunks(scores: &mut HashMap<usize, f64>, chunks: &[Chunk], query: &str) {
+fn boost_sibling_chunks(
+    scores: &mut HashMap<usize, f64>,
+    chunks: &[Chunk],
+    query: &str,
+    selector: Option<&[usize]>,
+) {
     let keywords: Vec<String> = query
         .to_lowercase()
         .split_whitespace()
@@ -614,7 +619,12 @@ fn boost_sibling_chunks(scores: &mut HashMap<usize, f64>, chunks: &[Chunk], quer
             let boost = *existing * 0.3 * mc as f64;
             *existing += boost;
         } else if let Some(&file_score) = file_has_match.get(chunks[idx].file_path.as_str()) {
-            scores.insert(idx, file_score * (0.8 + 0.2 * mc as f64));
+            // Scope discipline: the sibling boost admits new chunks into the
+            // pool; a scope-excluded file must not re-enter through a
+            // keyword match (same class as the graph-boost fix).
+            if selector.is_none_or(|s| s.contains(&idx)) {
+                scores.insert(idx, file_score * (0.8 + 0.2 * mc as f64));
+            }
         }
     }
 }
@@ -658,6 +668,7 @@ fn boost_from_graph(
     chunks: &[Chunk],
     file_chunk_map: &HashMap<String, Vec<usize>>,
     graph: &DependencyGraph,
+    selector: Option<&[usize]>,
 ) {
     if scores.is_empty() {
         return;
@@ -666,6 +677,11 @@ fn boost_from_graph(
     if max_score <= 0.0 {
         return;
     }
+    // Scope discipline (same class as the path-recall/artifact fixes): the
+    // graph boost injects dependency/dependent chunks by file_chunk_map and
+    // must not resurrect a scope-excluded file (measured: --glob '!auth.py'
+    // re-entered via sessions.py's import edge).
+    let in_scope = |idx: usize| selector.is_none_or(|s| s.contains(&idx));
 
     let mut top_files: Vec<(&str, f64)> = Vec::new();
     for (&idx, &score) in scores.iter() {
@@ -687,7 +703,7 @@ fn boost_from_graph(
                 // file_chunk_map (file -> chunk indices) replaces the former
                 // O(all chunks) linear scan per dependency.
                 for &idx in file_chunk_map.get(dep).map(Vec::as_slice).unwrap_or(&[]) {
-                    if !scores.contains_key(&idx) {
+                    if in_scope(idx) && !scores.contains_key(&idx) {
                         scores.insert(idx, boost * 0.5);
                     }
                 }
@@ -695,7 +711,7 @@ fn boost_from_graph(
         }
         for dep_fp in dependents {
             for &idx in file_chunk_map.get(dep_fp).map(Vec::as_slice).unwrap_or(&[]) {
-                if !scores.contains_key(&idx) {
+                if in_scope(idx) && !scores.contains_key(&idx) {
                     scores.insert(idx, boost * 0.3);
                 }
             }
@@ -2591,11 +2607,11 @@ pub fn search_hybrid(
     let ranking_query = semantic_text;
     apply_query_boost(&mut combined, &ranking_query, chunks);
     mark("boost_query");
-    boost_sibling_chunks(&mut combined, chunks, &ranking_query);
+    boost_sibling_chunks(&mut combined, chunks, &ranking_query, selector);
     mark("boost_sibling");
 
     if let Some(g) = graph {
-        boost_from_graph(&mut combined, chunks, file_chunk_map, g);
+        boost_from_graph(&mut combined, chunks, file_chunk_map, g, selector);
     }
     mark("boosts");
 
@@ -2902,13 +2918,21 @@ fn ident_tokens(content: &str) -> HashSet<String> {
 ///
 /// Expansions are flagged `expansion` and appended at the tail where budget
 /// consumers can drop them freely. `SEMBLE_RELEX=off` disables.
-pub(crate) fn expand_relations(results: &mut Vec<SearchResult>, chunks: &[Chunk]) {
+pub(crate) fn expand_relations(
+    results: &mut Vec<SearchResult>,
+    chunks: &[Chunk],
+    selector: Option<&[usize]>,
+) {
     if std::env::var("SEMBLE_RELEX").ok().as_deref() == Some("off")
         || results.is_empty()
         || chunks.is_empty()
     {
         return;
     }
+    // Scope discipline: expansion pulls one-hop relations into the tail; a
+    // scope-excluded file must not re-enter through a call/reference edge
+    // (measured: --glob '!auth.py' re-entered via expansion chunks).
+    let in_scope = |idx: usize| selector.is_none_or(|s| s.contains(&idx));
     // Symbol → smallest defining chunk (deterministic tie: lowest index).
     let mut defs: HashMap<&str, (usize, usize)> = HashMap::new(); // sym -> (chunk idx, span)
     for (i, chunk) in chunks.iter().enumerate() {
@@ -2971,7 +2995,7 @@ pub(crate) fn expand_relations(results: &mut Vec<SearchResult>, chunks: &[Chunk]
                               out: &mut Vec<SearchResult>,
                               score: f64| {
         let location = chunks[idx].location();
-        if added.contains(&location) {
+        if added.contains(&location) || !in_scope(idx) {
             return false;
         }
         added.insert(location);
@@ -3450,7 +3474,7 @@ mod curation_tests {
             channels: None,
             expansion: false,
         }];
-        expand_relations(&mut results, &chunks);
+        expand_relations(&mut results, &chunks, None);
         let expansions = expansion_paths(&results);
         // smallest def wins over the big one; impl bridge and cross-file caller ride along
         assert!(expansions.contains(&"small_def.rs".to_string()), "{expansions:?}");
@@ -3486,7 +3510,7 @@ mod curation_tests {
             channels: None,
             expansion: false,
         }];
-        expand_relations(&mut results, &chunks);
+        expand_relations(&mut results, &chunks, None);
         assert!(
             expansion_paths(&results).is_empty(),
             "a symbol invoked from 20 files is generic noise, not an expansion target"
@@ -3505,7 +3529,7 @@ mod curation_tests {
             channels: None,
             expansion: false,
         }];
-        expand_relations(&mut results, &chunks);
+        expand_relations(&mut results, &chunks, None);
         assert_eq!(results.len(), 2, "the referenced def is new, the pick is never re-added");
         assert_eq!(
             results.iter().filter(|r| r.chunk.file_path == "a.rs").count(),

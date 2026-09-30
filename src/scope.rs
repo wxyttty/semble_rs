@@ -122,6 +122,14 @@ impl QueryScope {
 #[cfg(test)]
 mod tests {
     use super::QueryScope;
+
+    #[test]
+    fn exclude_bare_basename() {
+        let scope = QueryScope::new(&["!auth.py".to_string()], &[]).unwrap();
+        assert!(!scope.matches_path("auth.py"));
+        assert!(scope.matches_path("sessions.py"));
+        assert!(!scope.matches_path("src/auth.py"));
+    }
     use crate::types::Chunk;
 
     fn scope(globs: &[&str]) -> QueryScope {
