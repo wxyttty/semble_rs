@@ -443,8 +443,8 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "impact",
-            "description": "Return files affected by changing a file (transitive reverse dependencies). Run before edits to a shared module.",
-            "inputSchema": {"type":"object", "required":["file_path"], "properties": {"file_path":{"type":"string"},"repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"},"tree":{"type":"boolean","description":"return the reverse-dependency tree as ASCII instead of the flat list"},"max_depth":{"type":"integer","minimum":1,"description":"truncate the tree at this depth (with tree:true)"}}}
+            "description": "Return files affected by changing a file (transitive reverse dependencies). Run before edits to a shared module. With cochange:true, also appends git-history co-change partners: files with no static import edge that repeatedly changed in the same commits (recency-decayed) - the blast-radius signal static analysis cannot see.",
+            "inputSchema": {"type":"object","required":["file_path"],"properties": {"file_path":{"type":"string"},"repo":{"type":"string","description":"optional; omitting it uses the server's default path (--path or cwd)"},"tree":{"type":"boolean","description":"return the reverse-dependency tree as ASCII instead of the flat list"},"max_depth":{"type":"integer","minimum":1,"description":"truncate the tree at this depth (with tree:true)"},"cochange":{"type":"boolean","description":"append git-history co-change partners (no static edge, joint commits, recency-decayed)"}}}
         },
         {
             "name": "tree",
@@ -894,6 +894,18 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 ))
             } else {
                 let affected = index.graph().impact(file_path);
+                // Opt-in co-change partners (CLI --cochange parity): files
+                // with no static edge that repeatedly changed in the same
+                // commits. Static impact ordering is untouched.
+                let cochange = if args.get("cochange").and_then(Value::as_bool).unwrap_or(false) {
+                    let root = std::path::Path::new(&repo)
+                        .canonicalize()
+                        .unwrap_or_else(|_| std::path::PathBuf::from(&repo));
+                    let history = crate::cochange::cochange_history(&root);
+                    crate::cochange::cochange_partners(&history, file_path, &affected)
+                } else {
+                    Vec::new()
+                };
                 let aff_strs: Vec<&str> = affected.iter().map(|s| s.as_str()).collect();
                 let _ = record_touch(
                     "mcp",
@@ -902,9 +914,15 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                     Some(file_path),
                     &{ let mut v: Vec<&str> = vec![file_path]; v.extend(aff_strs); v },
                 );
-                Ok(text_result(
-                    json!({"file_path":file_path,"affected":affected,"repo_resolved":repo}),
-                ))
+                let mut payload = json!({"file_path":file_path,"affected":affected,"repo_resolved":repo});
+                if !cochange.is_empty() {
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.insert("cochange".to_string(), json!(cochange.iter().map(|(p, w)| json!({
+                            "partner": p, "weight": (w * 1000.0).round() / 1000.0,
+                        })).collect::<Vec<_>>()));
+                    }
+                }
+                Ok(text_result(payload))
             }
         }
         "telemetry_feedback" => {

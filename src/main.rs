@@ -210,6 +210,11 @@ enum Commands {
         /// Max tree depth (with --tree)
         #[arg(long)]
         max_depth: Option<usize>,
+        /// Append git-history co-change partners: files with no static
+        /// import edge to this file but that repeatedly changed in the same
+        /// commits (recency-decayed, pi-fovea-style heat memory)
+        #[arg(long)]
+        cochange: bool,
     },
     /// AST pattern match — wraps `ast-grep` for "find every `fn $name($$$)`"
     /// style structural queries that semantic search can't express.
@@ -616,6 +621,7 @@ fn main() {
             dot,
             tree,
             max_depth,
+            cochange,
         } => {
             let index = build_index(&path, false, None);
             let graph = index.graph();
@@ -634,18 +640,42 @@ fn main() {
             }
             let affected = graph.impact(&file_path);
 
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string(&affected).unwrap_or_else(|_| "[]".to_string())
+            // Opt-in co-change partners: files with no static edge that
+            // repeatedly changed in the same commits. Static impact stays
+            // untouched; partners append below it, recency-decayed.
+            let partners = if cochange {
+                let root = std::path::PathBuf::from(
+                    std::path::Path::new(&path).canonicalize().unwrap_or_else(|_| std::path::PathBuf::from(&path)),
                 );
-            } else if affected.is_empty() {
+                let history = semble::cochange::cochange_history(&root);
+                semble::cochange::cochange_partners(&history, &file_path, &affected)
+            } else {
+                Vec::new()
+            };
+
+            if json {
+                let payload = serde_json::json!({
+                    "affected": affected,
+                    "cochange": partners.iter().map(|(p, w)| serde_json::json!({
+                        "partner": p, "weight": (w * 1000.0).round() / 1000.0,
+                    })).collect::<Vec<_>>(),
+                });
+                println!("{}", serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string()));
+            } else if affected.is_empty() && partners.is_empty() {
                 println!("No files affected by changes to {file_path}.");
             } else {
                 println!("Impact of {file_path} ({} files affected):", affected.len());
                 println!();
                 for f in &affected {
                     println!("  {f}");
+                }
+                if !partners.is_empty() {
+                    println!();
+                    println!("Co-change partners (no static edge, joint git history, recency-decayed):");
+                    println!();
+                    for (partner, weight) in &partners {
+                        println!("  {partner}  [cochange={:.2}]", weight);
+                    }
                 }
             }
         }

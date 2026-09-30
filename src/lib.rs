@@ -1,6 +1,7 @@
 pub mod bm25;
 pub mod chunking;
 pub mod classifier;
+pub mod cochange;
 pub mod digest;
 pub mod encoder;
 pub mod file_walker;

@@ -195,11 +195,14 @@ semble_rs deps   src/auth.rs ./my-project --dot | dot -Tpng > deps.png
 semble_rs impact src/auth.rs ./my-project                  # who depends on this file (flat list)
 semble_rs impact src/auth.rs ./my-project --tree           # reverse-dependency tree
 semble_rs impact src/auth.rs ./my-project --dot | dot -Tpng > impact.png
+semble_rs impact src/auth.rs ./my-project --cochange       # + git-history co-change partners
 ```
 
 `--tree` (v0.9.1+) renders forward (`deps`) or reverse (`impact`) dependencies as an ASCII tree with cycle detection (repeated nodes marked `(cycle)`) and `--max-depth N` truncation (`…`). No external tool required, agent-readable.
 
 `impact` is intended to be run before edits to a shared module to avoid surprises.
+
+`--cochange` (opt-in) appends files with **no static import edge** that repeatedly changed in the same commits as the target — the blast-radius signal static analysis cannot see (pi-fovea-style heat memory: Jaccard + count scoring, 30-day half-life decay, bounded 400-commit window, cached by HEAD + tracked-file set). Static impact ordering is untouched; partners list below it with `[cochange=w]` weights. The MCP `impact` tool takes the same `cochange: true` parameter.
 
 ### `find-pattern`
 

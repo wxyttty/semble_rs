@@ -1,4 +1,5 @@
 mod cache;
+pub(crate) use cache::cache_dir;
 pub mod create;
 
 use std::collections::HashMap;
