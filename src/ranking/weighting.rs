@@ -1,9 +1,21 @@
+use crate::classifier::{self, Intent};
 use crate::ranking::boosting::is_symbol_query;
 use crate::tokens::{contains_cjk, is_architecture_query};
 
 const ALPHA_SYMBOL: f64 = 0.3;
 const ALPHA_NL: f64 = 0.5;
 const ALPHA_ARCHITECTURE: f64 = 0.65;
+
+/// Identifier-anchored query: the whole query is one identifier, OR the
+/// shared classifier reads a Symbol intent (anchor present, no call-chain /
+/// reference verb). OCE's strategy table routes Symbol queries lexical-first;
+/// semble_rs previously only recognized the whole-query-identifier shape, so
+/// "ZodError structure and issue formatting" (identifier + prose) rode the
+/// natural-language weight and diluted the exact lexical evidence.
+fn symbol_anchored(query: &str) -> bool {
+    is_symbol_query(query)
+        || classifier::classify_query_intent(query) == Intent::Symbol
+}
 
 pub fn resolve_alpha(query: &str, alpha: Option<f64>) -> f64 {
     if let Some(a) = alpha {
@@ -15,7 +27,7 @@ pub fn resolve_alpha(query: &str, alpha: Option<f64>) -> f64 {
             return a.clamp(0.0, 1.0);
         }
     }
-    if is_symbol_query(query) {
+    if symbol_anchored(query) {
         ALPHA_SYMBOL
     } else if contains_cjk(query) {
         // Code models already map mixed Chinese/English queries into the code

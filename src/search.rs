@@ -1833,9 +1833,13 @@ const STRUCTURAL_INTENT_TERMS: &[&str] = &[
 
 fn query_wants_structure(query: &str) -> bool {
     let lower = query.to_lowercase();
-    STRUCTURAL_INTENT_TERMS
-        .iter()
-        .any(|term| lower.contains(term))
+    STRUCTURAL_INTENT_TERMS.iter().any(|term| lower.contains(term))
+        // OCE classifier parity: the shared intent classifier's Overview
+        // verdict (architecture / mechanism / workflow wording) feeds the
+        // same manifest-prior gate. Additive OR — the term table stays the
+        // primary signal, the classifier catches the phrasings it misses
+        // ("event handling", "state management", "dispatch").
+        || crate::classifier::classify_query_intent(query) == crate::classifier::Intent::Overview
 }
 
 /// Ecosystem-convention file names that carry the architecture answer
