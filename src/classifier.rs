@@ -4,9 +4,11 @@
 //! `query_looks_broad` / `query_wants_structure` (search), `meta_intent_query`
 //! / `artifact_intent_extensions` (penalties), `resolve_alpha` (weighting) —
 //! each classifying the same query independently. This module is the shared
-//! classification layer: one 7-way intent enum plus the anchor/verb regexes
+//! classification layer: one six-way intent enum plus the anchor/verb regexes
 //! OCE shipped, so future dispatch sites read one verdict instead of
-//! re-deriving their own.
+//! re-deriving their own. OCE's seventh category (Compound — multi-facet
+//! queries) is deliberately omitted: semble_rs has no compound-query
+//! dispatch to feed yet; add it when a consumer exists.
 //!
 //! Adoption is deliberately incremental: only the sites that can switch
 //! without behavior change consume it first. The scattered heuristics stay
@@ -55,17 +57,15 @@ impl Intent {
 }
 
 /// Symbol anchors: backtick-wrapped, snake_case, `::`-qualified.
-static SYMBOL_ANCHOR_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"`[^`]+`|[a-z][a-z0-9]*_[a-z0-9_]+|\w+::\w+").unwrap()
-});
+static SYMBOL_ANCHOR_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"`[^`]+`|[a-z][a-z0-9]*_[a-z0-9_]+|\w+::\w+").unwrap());
 
 /// Multi-word camelCase (RequestContext, SecureCookieSessionInterface) and
 /// `$`-prefixed (jQuery) identifiers are symbol signals on their own; they do
 /// not appear in pure path queries. Single-word camel (Flask, Python — proper
 /// nouns) is deliberately not a symbol signal.
-static CAMEL_SYMBOL_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+|\$[A-Za-z][A-Za-z0-9]+").unwrap()
-});
+static CAMEL_SYMBOL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+|\$[A-Za-z][A-Za-z0-9]+").unwrap());
 
 /// ALL-CAPS abbreviation + adjacent symbol-context word: abbreviations (XHR,
 /// HTTP, API, README, PEP) are too common in prose, so they only count next
@@ -109,17 +109,7 @@ const CALL_VERBS: &[&str] = &[
 ];
 
 const REFERENCE_VERBS: &[&str] = &[
-    "使用",
-    "引用",
-    "导入",
-    "依赖",
-    "消费",
-    "接收",
-    "use",
-    "import",
-    "depend",
-    "consume",
-    "receive",
+    "使用", "引用", "导入", "依赖", "消费", "接收", "use", "import", "depend", "consume", "receive",
 ];
 
 const OVERVIEW_KEYWORDS: &[&str] = &[
@@ -285,10 +275,7 @@ mod tests {
 
     #[test]
     fn feature_default() {
-        assert_eq!(
-            classify_query_intent("登录功能是怎么做的"),
-            Intent::Feature
-        );
+        assert_eq!(classify_query_intent("登录功能是怎么做的"), Intent::Feature);
     }
 
     #[test]

@@ -764,11 +764,18 @@ pub fn fit_results_to_line_budget(
             kept.push(result);
             continue;
         }
+        // Budget exhausted: stop. Stubs are not free — each costs one line —
+        // so an unbounded tail would break the budget contract the option
+        // name promises.
+        if remaining == 0 {
+            break;
+        }
         // Budget overflow degrades instead of dropping (pi-fovea warm tier):
-        // the agent keeps the complete ranked map — full precision for what
-        // fits, a one-line signature stub for what does not. The stub cites
-        // the real line span so a follow-up read lands exactly; match lines
-        // are cleared because their content no longer ships.
+        // the agent keeps the ranked map — full precision for what fits, a
+        // one-line signature stub for what does not. The stub cites the real
+        // line span so a follow-up read lands exactly; match lines are
+        // cleared because their content no longer ships. The stub consumes
+        // one line of budget.
         let match_nums: Vec<usize> = result.match_lines.iter().map(|m| m.line).collect();
         let signature = crate::outline::extract_signature_near(
             &result.chunk.content,
@@ -782,6 +789,7 @@ pub fn fit_results_to_line_budget(
         );
         result.match_lines.clear();
         kept.push(result);
+        remaining = remaining.saturating_sub(1);
     }
     kept
 }
@@ -1051,7 +1059,7 @@ mod tests {
     fn line_budget_degrades_oversized_and_backfills() {
         let results = vec![
             budget_chunk(1, 100),  // 100 行，装得下（剩 60）
-            budget_chunk(200, 500), // 301 行，超剩余预算 → 降级为单行 stub（剩 60）
+            budget_chunk(200, 500), // 301 行，超剩余预算 → 降级为单行 stub（剩 59）
             budget_chunk(600, 650), // 51 行，装得下剩余 → 完整保留
         ];
         let kept = fit_results_to_line_budget(results, 160);
@@ -1059,11 +1067,27 @@ mod tests {
         assert_eq!(kept.len(), 3);
         assert_eq!(kept[0].chunk.start_line, 1);
         assert_eq!(kept[0].chunk.content, "x");
-        // 超预算条目：内容替换为 elided stub，match_lines 清空。
+        // 超预算条目：内容替换为 elided stub，match_lines 清空，占 1 行预算。
         assert!(kept[1].chunk.content.contains("(elided 200-500"));
         assert!(kept[1].match_lines.is_empty());
         // stub 只占 1 行预算，后续 51 行的结果仍装得下。
         assert_eq!(kept[2].chunk.content, "x");
+    }
+
+    #[test]
+    fn line_budget_stops_when_even_stubs_do_not_fit() {
+        // 预算耗尽后停止：stub 也占预算，无界尾部会破坏 budget 契约。
+        let results = vec![
+            budget_chunk(1, 10),   // 10 行，装得下（剩 2）
+            budget_chunk(50, 400), // 351 行 → stub（剩 1）
+            budget_chunk(500, 600), // 101 行 → stub（剩 0）
+            budget_chunk(700, 800), // 预算 0 → 停止，丢弃
+        ];
+        let kept = fit_results_to_line_budget(results, 12);
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept[0].chunk.content, "x");
+        assert!(kept[1].chunk.content.contains("(elided 50-400"));
+        assert!(kept[2].chunk.content.contains("(elided 500-600"));
     }
 
     #[test]
@@ -1074,7 +1098,7 @@ mod tests {
         // budget=0 是"无预算"直通，不是"零行"。
         assert_eq!(kept[0].chunk.content, "x");
         let kept = fit_results_to_line_budget(results, 4);
-        // 6 行的首位装不下 → 降级 stub；3 行的次位装得下 → 完整。
+        // 6 行的首位装不下 → 降级 stub（占 1 行，剩 3）；3 行的次位装得下 → 完整。
         // rank 序保持：首位仍是首位。
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].chunk.start_line, 5);

@@ -654,13 +654,23 @@ fn main() {
             };
 
             if json {
-                let payload = serde_json::json!({
-                    "affected": affected,
-                    "cochange": partners.iter().map(|(p, w)| serde_json::json!({
-                        "partner": p, "weight": (w * 1000.0).round() / 1000.0,
-                    })).collect::<Vec<_>>(),
-                });
-                println!("{}", serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string()));
+                // Default JSON stays a plain array (byte-compatible with the
+                // pre-cochange contract); the object shape appears only when
+                // --cochange opted in.
+                if cochange {
+                    let payload = serde_json::json!({
+                        "affected": affected,
+                        "cochange": partners.iter().map(|(p, w)| serde_json::json!({
+                            "partner": p, "weight": (w * 1000.0).round() / 1000.0,
+                        })).collect::<Vec<_>>(),
+                    });
+                    println!("{}", serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string()));
+                } else {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&affected).unwrap_or_else(|_| "[]".to_string())
+                    );
+                }
             } else if affected.is_empty() && partners.is_empty() {
                 println!("No files affected by changes to {file_path}.");
             } else {

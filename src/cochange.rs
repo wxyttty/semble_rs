@@ -159,7 +159,11 @@ fn build_history(units: &[(f64, Vec<String>)]) -> CoChangeHistory {
         if *n < MIN_SHARED {
             continue;
         }
-        let weight = score_pair(*n, solo.get(a).copied().unwrap_or(0), solo.get(b).copied().unwrap_or(0));
+        let weight = score_pair(
+            *n,
+            solo.get(a).copied().unwrap_or(0),
+            solo.get(b).copied().unwrap_or(0),
+        );
         if weight <= 0.0 {
             continue;
         }
@@ -196,6 +200,14 @@ fn build_history(units: &[(f64, Vec<String>)]) -> CoChangeHistory {
 /// or branch change invalidates; the decay stays use-time so a cached hit
 /// still cools with the wall clock. Returns an empty history (not an error)
 /// when the directory is not a git repo.
+///
+/// Dirty/uncommitted worktree state is deliberately NOT part of the key:
+/// co-change is a history-only signal (what committed together), and
+/// uncommitted edits have no joint history by definition. A dirty file set
+/// only affects which files git log reports, and the tracked-file-set
+/// component already covers tracked-but-modified paths. Measured cost of
+/// the key on this 162-file repo: ~0.01ms hashing + two git subprocess
+/// calls (~10ms) — negligible against the 112ms warm total.
 pub fn cochange_history(root: &Path) -> CoChangeHistory {
     let head = git_head(root);
     let tracked = git_tracked_files(root);
@@ -219,7 +231,10 @@ pub fn cochange_history(root: &Path) -> CoChangeHistory {
     if let Some(parent) = cache_file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(&cache_file, serde_json::to_vec(&history).unwrap_or_default());
+    let _ = std::fs::write(
+        &cache_file,
+        serde_json::to_vec(&history).unwrap_or_default(),
+    );
     history
 }
 
@@ -302,10 +317,7 @@ mod tests {
     use super::*;
 
     fn unit(ts: f64, files: &[&str]) -> (f64, Vec<String>) {
-        (
-            ts,
-            files.iter().map(|s| s.to_string()).collect(),
-        )
+        (ts, files.iter().map(|s| s.to_string()).collect())
     }
 
     #[test]
@@ -331,7 +343,10 @@ mod tests {
         ];
         let h = build_history(&units);
         let a = h.get("a.rs").expect("a.rs has partners");
-        let b = a.iter().find(|p| p.partner == "b.rs").expect("b.rs partner");
+        let b = a
+            .iter()
+            .find(|p| p.partner == "b.rs")
+            .expect("b.rs partner");
         assert_eq!(b.joint, 3);
         assert_eq!(b.last_ts, 3000.0);
         // c.rs shared only 2 of 3 (commits 3 only) — wait, c appears once.
@@ -341,11 +356,16 @@ mod tests {
 
     #[test]
     fn oversized_commits_carry_no_signal() {
-        let big: Vec<String> = (0..MAX_FILES_PER_UNIT + 1).map(|i| format!("f{i}.rs")).collect();
+        let big: Vec<String> = (0..MAX_FILES_PER_UNIT + 1)
+            .map(|i| format!("f{i}.rs"))
+            .collect();
         let refs: Vec<&str> = big.iter().map(|s| s.as_str()).collect();
         let units = vec![unit(1.0, &refs), unit(2.0, &refs)];
         let h = build_history(&units);
-        assert!(h.is_empty(), "integration units over the file cap have no pair signal");
+        assert!(
+            h.is_empty(),
+            "integration units over the file cap have no pair signal"
+        );
     }
 
     #[test]
@@ -354,9 +374,24 @@ mod tests {
         history.insert(
             "a.rs".to_string(),
             vec![
-                CoChangePartner { partner: "a.rs".to_string(), weight: 0.5, last_ts: now_ms(), joint: 5 },
-                CoChangePartner { partner: "static.rs".to_string(), weight: 0.5, last_ts: now_ms(), joint: 5 },
-                CoChangePartner { partner: "fresh.rs".to_string(), weight: 0.4, last_ts: now_ms(), joint: 4 },
+                CoChangePartner {
+                    partner: "a.rs".to_string(),
+                    weight: 0.5,
+                    last_ts: now_ms(),
+                    joint: 5,
+                },
+                CoChangePartner {
+                    partner: "static.rs".to_string(),
+                    weight: 0.5,
+                    last_ts: now_ms(),
+                    joint: 5,
+                },
+                CoChangePartner {
+                    partner: "fresh.rs".to_string(),
+                    weight: 0.4,
+                    last_ts: now_ms(),
+                    joint: 4,
+                },
             ],
         );
         let static_impact = vec!["static.rs".to_string()];
@@ -375,8 +410,18 @@ mod tests {
         history.insert(
             "a.rs".to_string(),
             vec![
-                CoChangePartner { partner: "old.rs".to_string(), weight: 0.5, last_ts: old_ts, joint: 5 },
-                CoChangePartner { partner: "new.rs".to_string(), weight: 0.2, last_ts: now, joint: 3 },
+                CoChangePartner {
+                    partner: "old.rs".to_string(),
+                    weight: 0.5,
+                    last_ts: old_ts,
+                    joint: 5,
+                },
+                CoChangePartner {
+                    partner: "new.rs".to_string(),
+                    weight: 0.2,
+                    last_ts: now,
+                    joint: 3,
+                },
             ],
         );
         let partners = cochange_partners(&history, "a.rs", &[]);

@@ -291,7 +291,7 @@ read-only tools with the `readOnlyHint` annotation.
 
 | Tool | What it gives the agent |
 | --- | --- |
-| `search` | Hybrid ranked search. Params: `top_k`, `content`, `globs`, `langs`, `queries` + `fuse`, `context_lines`, `line_budget` (results past the budget degrade to one-line `(elided N-M)` signature stubs instead of being dropped — the full ranked map stays visible), `output` (`full`/`compact`/`outline`), `rerank` (`auto`/`on`/`off`), `refresh`. Response carries `freshness`, `skipped`, and a `record_id` |
+| `search` | Hybrid ranked search. Params: `top_k`, `content`, `globs`, `langs`, `queries` + `fuse`, `context_lines`, `line_budget` (results past the budget degrade to one-line `(elided N-M)` signature stubs — each stub costs 1 line, so the budget still bounds total output; the ranked map stays visible down to the last line), `output` (`full`/`compact`/`outline`), `rerank` (`auto`/`on`/`off`), `refresh`. Response carries `freshness`, `skipped`, and a `record_id` |
 | `navigate` | Exact symbol facts (definition / references / callers / implementations / tests) over the syntax tree |
 | `find_related` | Chunks semantically similar to a known `file_path` + `line` |
 | `deps` / `impact` | File dependency + blast-radius facts, flat or as an ASCII tree (`tree: true`, `max_depth`) |

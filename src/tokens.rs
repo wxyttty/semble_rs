@@ -328,25 +328,36 @@ pub fn tokenize_query(text: &str) -> Vec<String> {
         .iter()
         .filter(|term| term.chars().any(|ch| ch.is_ascii_alphabetic()))
         .count();
-    if latin_terms >= 3 {
-        return result;
-    }
     let lower = text.to_lowercase();
+    // Pass 1: which alias rows match? CJK phrases match on the raw text
+    // (substring semantics); ASCII phrases match on the lowercased text so
+    // "Error Handling" hits the same row as "error handling".
+    let mut matched_rows: Vec<(&str, &str)> = Vec::new();
     for line in CJK_QUERY_ALIAS_DATA.lines() {
         let Some((phrase, aliases)) = line.split_once('\t') else {
             continue;
         };
-        // CJK phrases match on the raw text (substring semantics); ASCII
-        // phrases match on the lowercased text so "Error Handling" hits the
-        // same row as "error handling" without case-folding the CJK side.
         let matched = if phrase.is_ascii() {
             lower.contains(phrase)
         } else {
             text.contains(phrase)
         };
-        if !matched {
-            continue;
+        if matched {
+            matched_rows.push((phrase, aliases));
         }
+    }
+    // The latin_terms>=3 guard exists for CJK queries: an identifier-rich
+    // query has its own lexical anchors and appended aliases only dilute
+    // exact evidence. It must NOT block an English concept phrase —
+    // "how is error handling done" carries five Latin terms yet is exactly
+    // the concept query the alias row exists for. So: the guard applies
+    // only when no ASCII phrase matched (CJK rows keep the original guard
+    // semantics; ASCII rows override it).
+    let ascii_matched = matched_rows.iter().any(|(phrase, _)| phrase.is_ascii());
+    if latin_terms >= 3 && !ascii_matched {
+        return result;
+    }
+    for (_, aliases) in matched_rows {
         for alias in aliases.split(',') {
             for token in split_identifier(alias) {
                 if !result.contains(&token) {
@@ -364,22 +375,28 @@ pub fn tokenize_query(text: &str) -> Vec<String> {
 /// a high-confidence match stay untouched; matched queries retain ASCII code
 /// terms and aliases while dropping untranslated CJK prose.
 pub fn semantic_query(text: &str) -> String {
-    let mut projected = text.to_string();
-    let mut matched_alias = false;
-    let lower = text.to_lowercase();
+    // ASCII phrases are detected case-insensitively and replaced on the
+    // LOWERCASED text — replacing on the original would find nothing for
+    // "Error Handling" after "error handling" matched. CJK rows keep raw
+    // substring semantics on the original (case is not a CJK concept).
+    let mut ascii_matched = false;
+    let mut lowered = text.to_lowercase();
     for line in CJK_QUERY_ALIAS_DATA.lines() {
         let Some((phrase, aliases)) = line.split_once('\t') else {
             continue;
         };
-        // Same case policy as tokenize_query: ASCII phrases match on the
-        // lowercased text, CJK on the raw text, so English concept queries
-        // get the same projection the CJK side always had.
-        let matched = if phrase.is_ascii() {
-            lower.contains(phrase)
-        } else {
-            projected.contains(phrase)
+        if phrase.is_ascii() && lowered.contains(phrase) {
+            ascii_matched = true;
+            lowered = lowered.replace(phrase, &format!(" {} ", aliases.replace(',', " ")));
+        }
+    }
+    let mut projected = if ascii_matched { lowered } else { text.to_string() };
+    let mut matched_alias = ascii_matched;
+    for line in CJK_QUERY_ALIAS_DATA.lines() {
+        let Some((phrase, aliases)) = line.split_once('\t') else {
+            continue;
         };
-        if matched {
+        if !phrase.is_ascii() && projected.contains(phrase) {
             matched_alias = true;
             projected = projected.replace(phrase, &format!(" {} ", aliases.replace(',', " ")));
         }
@@ -488,13 +505,24 @@ mod tests {
     #[test]
     fn test_english_concept_alias_expands_query_tokens() {
         // "error handling" shares no surface tokens with try/catch code;
-        // the alias row must bridge the lexical channel. Note the query
-        // carries only 2 Latin terms ("error", "handling") so the
-        // latin_terms>=3 early return does not fire.
+        // the alias row must bridge the lexical channel.
         let tokens = tokenize_query("error handling");
         assert!(tokens.contains(&"try".to_string()));
         assert!(tokens.contains(&"catch".to_string()));
         assert!(tokens.contains(&"exception".to_string()));
+    }
+
+    #[test]
+    fn test_english_concept_alias_fires_in_natural_wording() {
+        // The representative use case: a concept phrase inside a natural
+        // question. Five Latin terms must NOT trigger the identifier-rich
+        // early return — the phrase match overrides it.
+        let tokens = tokenize_query("how is error handling done");
+        assert!(tokens.contains(&"try".to_string()));
+        assert!(tokens.contains(&"exception".to_string()));
+        let tokens = tokenize_query("where is the retry logic for uploads");
+        assert!(tokens.contains(&"backoff".to_string()));
+        assert!(tokens.contains(&"attempts".to_string()));
     }
 
     #[test]
@@ -533,6 +561,18 @@ mod tests {
         assert!(projected.contains("exception"));
         // Unmatched English queries stay untouched.
         assert_eq!(semantic_query("parse config file"), "parse config file");
+    }
+
+    #[test]
+    fn test_semantic_query_replaces_ascii_aliases_case_insensitively() {
+        // Detection is case-insensitive; the replacement must be too, or
+        // "Error Handling" is detected but never actually projected (the
+        // phrase is swapped for its alias tokens, same as the CJK side).
+        let projected = semantic_query("Error Handling strategy");
+        assert!(projected.contains("try"));
+        assert!(projected.contains("exception"));
+        assert!(projected.contains("strategy"));
+        assert!(!projected.contains("Error Handling"));
     }
 
     #[test]
