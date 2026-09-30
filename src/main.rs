@@ -911,10 +911,17 @@ fn main() {
                 let related = semble::search::related_symbol_hints(&fused, index.chunks());
                 let weak_match = groups.iter().all(|(_, o)| o.weak_match) && !fused.is_empty();
                 let broad = groups.iter().any(|(_, o)| o.broad);
-                // Coverage over the fused head, keyed by the joined queries.
-                let coverage = groups
-                    .first()
-                    .and_then(|(_, o)| o.coverage);
+                // Coverage over the fused head, keyed by the joined query —
+                // recomputed against the merged list (MCP parity: reusing the
+                // first group's value would report facet 0's coverage for a
+                // window fusion re-picked across all groups).
+                let joined_query = all_queries.join(" ");
+                let coverage = semble::search::query_coverage(
+                    &joined_query,
+                    &fused,
+                    index.bm25(),
+                    3,
+                );
                 groups = vec![(
                     "fused".to_string(),
                     semble::types::SearchOutput {

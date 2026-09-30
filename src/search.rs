@@ -810,6 +810,53 @@ pub fn fit_results_to_line_budget(
     kept
 }
 
+/// BM25 zero-hit abstention verdict: none of the query's tokens hit the
+/// corpus vocabulary (empty BM25 scores) AND every result rode the vector
+/// channel alone. Extracted from search_hybrid so the boundary cases are
+/// unit-testable: symbol and CJK queries are exempt upstream; alias-expanded
+/// queries keep BM25 hits (the expansion adds corpus tokens); a query whose
+/// terms live only in docs keeps fts hits in the all-docs scope.
+fn bm25_zero_hit_abstains(
+    results: &[SearchResult],
+    tokens: &[String],
+    bm25_scores: &HashMap<usize, f64>,
+) -> bool {
+    (tokens.is_empty() || bm25_scores.is_empty())
+        && results.iter().all(|r| r.channels.as_deref() != Some("fts"))
+}
+
+/// Case-insensitive word-boundary containment: `needle` occurs in `hay`
+/// delimited by non-alphanumeric characters on both sides. Substring
+/// containment would let "auth" cover "author" and inflate coverage.
+fn word_contains(hay: &str, needle: &str) -> bool {
+    let hay_l = hay.to_lowercase();
+    let needle = needle.to_lowercase();
+    let bytes = hay_l.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() || bytes.len() < nb.len() {
+        return false;
+    }
+    // Underscore IS a boundary: the shared tokenizer splits
+    // retry_with_backoff into retry/with/backoff, and coverage follows the
+    // same semantics so its verdicts align with what BM25 actually matched.
+    let boundary = |b: u8| !b.is_ascii_alphanumeric();
+    let mut start = 0usize;
+    while start + nb.len() <= bytes.len() {
+        let pos = match hay_l[start..].find(&needle) {
+            Some(p) => start + p,
+            None => return false,
+        };
+        let end = pos + nb.len();
+        let before_ok = pos == 0 || boundary(bytes[pos - 1]);
+        let after_ok = end == bytes.len() || boundary(bytes[end]);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
+}
+
 /// IDF-weighted query coverage: how much of the query the top results
 /// actually explain (ownmem's coverage signal, adapted to code search).
 ///
@@ -837,15 +884,18 @@ pub fn query_coverage(
         "that", "these", "those", "it", "its", "by", "from", "as", "at",
         "be", "been", "being", "has", "have", "had", "not", "but", "all",
     ];
-    let tokens: Vec<String> = query
-        .to_lowercase()
-        .split_whitespace()
-        .filter(|w| {
-            let cleaned = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
-            cleaned.len() >= 3 && !STOPWORDS.contains(&cleaned)
-        })
-        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_').to_string())
+    // Tokenize with the shared splitter (handles punctuation, camelCase,
+    // snake_case — whitespace splitting left "error, handling" and
+    // "error.handling" with inconsistent shapes), dedupe so a repeated query
+    // word cannot double its weight, and drop stopwords/short tokens.
+    // Deliberately NOT tokenize_query: the alias expansion is a translation
+    // of the query, and coverage measures what the asker actually said.
+    let mut tokens: Vec<String> = crate::tokens::tokenize(query)
+        .into_iter()
+        .filter(|t| t.len() >= 3 && !STOPWORDS.contains(&t.as_str()))
         .collect();
+    tokens.sort();
+    tokens.dedup();
     if tokens.is_empty() {
         return None;
     }
@@ -866,13 +916,14 @@ pub fn query_coverage(
         .iter()
         .filter(|token| {
             window.iter().any(|r| {
-                let content_hit = r
-                    .chunk
-                    .content
-                    .to_lowercase()
-                    .contains(token.as_str());
-                let path_hit = r.chunk.file_path.to_lowercase().contains(token.as_str());
-                content_hit || path_hit
+                // Word-boundary containment, not substring: "auth" must not
+                // count as covering "author". ASCII tokens against
+                // lowercased content, boundary = non-alphanumeric on both
+                // sides (identifier-adjacent punctuation counts as a
+                // boundary, so `retry_count` covers "retry" but not
+                // "retries" — stemming is deliberately out of scope).
+                word_contains(&r.chunk.content, token)
+                    || word_contains(&r.chunk.file_path, token)
             })
         })
         .map(|t| idf(t))
@@ -1086,6 +1137,86 @@ mod tests {
         let results = vec![coverage_chunk("fn handle() {}", "src/auth_handler.rs")];
         let cov = query_coverage("auth handler", &results, &bm25, 3).unwrap();
         assert!(cov > 0.99, "path hits count: {cov}");
+    }
+
+    #[test]
+    fn bm25_zero_hit_boundary_cases() {
+        let tokens = vec!["quantum".to_string(), "flux".to_string()];
+        let mut scores: HashMap<usize, f64> = HashMap::new();
+        let vector_only = SearchResult {
+            chunk: Chunk::new("x".into(), "a.rs".into(), 1, 1, None),
+            score: 1.0,
+            match_lines: vec![],
+            channels: Some("vector".to_string()),
+            expansion: false,
+        };
+        let fts_hit = SearchResult {
+            channels: Some("fts".to_string()),
+            ..vector_only.clone()
+        };
+        // Zero-hit + vector-only results → abstain.
+        assert!(bm25_zero_hit_abstains(&[vector_only.clone()], &tokens, &scores));
+        // BM25 hit (alias expansion added corpus tokens) → no abstain.
+        scores.insert(0, 1.0);
+        assert!(!bm25_zero_hit_abstains(&[vector_only], &tokens, &scores));
+        // Zero-hit but an fts result present (docs-scope hit) → no abstain.
+        let mut empty: HashMap<usize, f64> = HashMap::new();
+        assert!(!bm25_zero_hit_abstains(&[fts_hit], &tokens, &empty));
+        // Empty tokens (stopword-only query) with vector results → abstain.
+        assert!(bm25_zero_hit_abstains(&[SearchResult {
+            chunk: Chunk::new("x".into(), "a.rs".into(), 1, 1, None),
+            score: 1.0,
+            match_lines: vec![],
+            channels: None,
+            expansion: false,
+        }], &[], &empty));
+    }
+
+    #[test]
+    fn coverage_dedupes_repeated_query_tokens() {
+        let bm25 = crate::bm25::Bm25Index::build_streaming(1, |_| {
+            vec!["retry".to_string(), "backoff".to_string()]
+        });
+        let results = vec![coverage_chunk(
+            "fn retry_with_backoff() {}",
+            "src/retry.rs",
+        )];
+        // "retry retry backoff" — the repeated token must not double-count.
+        let cov = query_coverage("retry retry backoff", &results, &bm25, 3).unwrap();
+        assert!(cov > 0.99, "deduped tokens all covered: {cov}");
+    }
+
+    #[test]
+    fn coverage_word_boundary_not_substring() {
+        let bm25 = crate::bm25::Bm25Index::build_streaming(1, |_| {
+            vec!["author".to_string()]
+        });
+        // "auth" must NOT count as covering "author" (substring inflation).
+        let results = vec![coverage_chunk("fn author() {}", "src/author.rs")];
+        let cov = query_coverage("auth", &results, &bm25, 3).unwrap();
+        assert!(cov < 0.01, "substring must not count as coverage: {cov}");
+        // But retry_count DOES cover "retry" (underscore is a boundary,
+        // matching the shared tokenizer's identifier splitting).
+        let bm25_2 = crate::bm25::Bm25Index::build_streaming(1, |_| {
+            vec!["retry".to_string(), "count".to_string()]
+        });
+        let results_2 = vec![coverage_chunk("let retry_count = 3;", "a.rs")];
+        let cov_2 = query_coverage("retry", &results_2, &bm25_2, 3).unwrap();
+        assert!(cov_2 > 0.99, "identifier split covers the stem: {cov_2}");
+    }
+
+    #[test]
+    fn coverage_tokenizes_punctuation_not_whitespace_only() {
+        let bm25 = crate::bm25::Bm25Index::build_streaming(1, |_| {
+            vec!["error".to_string(), "handling".to_string()]
+        });
+        // "error, handling" — punctuation-split, not glued.
+        let results = vec![coverage_chunk("fn handle_error() {}", "src/error.rs")];
+        let cov = query_coverage("error, handling", &results, &bm25, 3);
+        // "handling" is not covered by handle_error (word boundary: handle
+        // != handling), "error" is. Partial coverage, not None, not full.
+        let cov = cov.unwrap();
+        assert!(cov > 0.0 && cov < 1.0, "partial: {cov}");
     }
 
     #[test]
@@ -2987,11 +3118,10 @@ pub fn search_hybrid(
     // never fires), but BM25's zero-hit is a hard lexical fact. Ablated
     // queries keep fts+vector (their terms live in other files), so this
     // does not fire when the answer merely moved.
-    let bm25_zero_hit = tokens.is_empty() || bm25_scores.is_empty();
     let weak_match = !results.is_empty()
         && !is_symbol_query(query)
         && !crate::tokens::contains_cjk_or_hangul(query)
-        && (weak_head || (bm25_zero_hit && results.iter().all(|r| r.channels.as_deref() != Some("fts"))));
+        && (weak_head || bm25_zero_hit_abstains(&results, &tokens, &bm25_scores));
     SearchOutcome {
         results,
         weak_match,
