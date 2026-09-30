@@ -877,7 +877,9 @@ pub fn query_coverage(
         })
         .map(|t| idf(t))
         .sum();
-    Some(covered / total)
+    // Rust's empty-iterator f64 sum() yields -0.0 (the additive identity of
+    // IEEE addition), which formats as "-0%" — clamp to a clean zero.
+    Some((covered / total).max(0.0))
 }
 
 /// Sentence-level facet split of a multi-part query, ported from OCE's
@@ -2975,10 +2977,21 @@ pub fn search_hybrid(
     // this codebase — surface that instead of letting weak matches imply the
     // implementation was found. Symbol queries live on exact lexical evidence
     // and CJK queries on an unreliable-for-cosine channel; both are exempt.
+    //
+    // Second abstention signal (measured): BM25 zero-hit. When none of the
+    // query's tokens exists in the corpus vocabulary, every result comes
+    // from the vector channel alone — the question names something this
+    // repository does not contain ('quantum flux capacitor' on a Rust code
+    // search tool). The static embedder's absolute cosine is uncalibrated
+    // (measured: unrelated 0.2997 vs related 0.3447 — the 0.20 threshold
+    // never fires), but BM25's zero-hit is a hard lexical fact. Ablated
+    // queries keep fts+vector (their terms live in other files), so this
+    // does not fire when the answer merely moved.
+    let bm25_zero_hit = tokens.is_empty() || bm25_scores.is_empty();
     let weak_match = !results.is_empty()
         && !is_symbol_query(query)
         && !crate::tokens::contains_cjk_or_hangul(query)
-        && weak_head;
+        && (weak_head || (bm25_zero_hit && results.iter().all(|r| r.channels.as_deref() != Some("fts"))));
     SearchOutcome {
         results,
         weak_match,
