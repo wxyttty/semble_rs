@@ -111,6 +111,12 @@ pub struct SearchOutput {
     pub weak_match: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub broad: bool,
+    /// IDF-weighted query coverage of the top results (ownmem-style): how
+    /// much of the query the returned window actually explains. None when
+    /// not measurable (no scorable tokens). A low coverage with non-empty
+    /// results is the abstention signal a confidence score cannot provide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<f64>,
 }
 
 impl SearchOutput {

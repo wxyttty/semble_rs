@@ -591,6 +591,12 @@ fn mcp_group_payload(
         if output.broad {
             obj.insert("broad".to_string(), json!(true));
         }
+        // IDF-weighted query coverage: how much of the question the top
+        // results explain. Present when measurable; a low value with
+        // non-empty results tells the agent to keep looking.
+        if let Some(cov) = output.coverage {
+            obj.insert("coverage".to_string(), json!((cov * 1000.0).round() / 1000.0));
+        }
     }
     payload
 }
@@ -730,6 +736,13 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                 let weak_match =
                     group_flags.iter().all(|&(weak, _)| weak) && !merged.is_empty();
                 let broad = group_flags.iter().any(|&(_, broad)| broad);
+                // Coverage over the fused head, keyed by the joined query.
+                let coverage = crate::search::query_coverage(
+                    &all_queries.join(" "),
+                    &merged,
+                    index.bm25(),
+                    3,
+                );
                 let elapsed = started.elapsed().as_millis();
                 let joined = all_queries.join(" + ");
                 let mut one = mcp_group_payload(
@@ -746,6 +759,7 @@ fn call_tool(state: &mut ServerState, name: &str, args: &Value) -> Result<Value>
                         weak_match,
                         broad,
                         results: merged,
+                        coverage,
                     },
                 );
                 one["queries"] = json!(all_queries);

@@ -707,6 +707,16 @@ impl SembleIndex {
         // window, where budget consumers can drop it freely.
         crate::search::expand_relations(&mut results, &self.chunks, selector.as_deref());
         let related_symbols = crate::search::related_symbol_hints(&results, &self.chunks);
+        // IDF-weighted query coverage over the emitted head (expansion tail
+        // excluded — it is not a query match). The abstention signal a
+        // confidence score cannot provide: how much of the question do
+        // these results actually explain.
+        let coverage = crate::search::query_coverage(
+            &query,
+            &results,
+            &self.bm25_index,
+            3,
+        );
 
         save_search_stats(&results, CallType::Search, &self.file_sizes);
         crate::types::SearchOutput {
@@ -714,6 +724,7 @@ impl SembleIndex {
             related_symbols,
             weak_match,
             broad,
+            coverage,
         }
     }
 
@@ -997,6 +1008,11 @@ impl SembleIndex {
             total_chunks: self.chunks.len(),
             languages: language_counts,
         }
+    }
+
+    /// BM25 index accessor for query-side scoring (coverage, spell check).
+    pub fn bm25(&self) -> &Bm25Index {
+        &self.bm25_index
     }
 
     pub fn chunks(&self) -> &[Chunk] {

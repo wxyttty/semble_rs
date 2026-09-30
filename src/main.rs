@@ -911,6 +911,10 @@ fn main() {
                 let related = semble::search::related_symbol_hints(&fused, index.chunks());
                 let weak_match = groups.iter().all(|(_, o)| o.weak_match) && !fused.is_empty();
                 let broad = groups.iter().any(|(_, o)| o.broad);
+                // Coverage over the fused head, keyed by the joined queries.
+                let coverage = groups
+                    .first()
+                    .and_then(|(_, o)| o.coverage);
                 groups = vec![(
                     "fused".to_string(),
                     semble::types::SearchOutput {
@@ -918,6 +922,7 @@ fn main() {
                         related_symbols: related,
                         weak_match,
                         broad,
+                        coverage,
                     },
                 )];
             }
@@ -965,6 +970,20 @@ fn main() {
                     if !flag {
                         continue;
                     }
+                    if machine {
+                        eprintln!("{note}");
+                    } else {
+                        println!("{note}\n");
+                    }
+                }
+                // Query coverage (ownmem-style): how much of the question the
+                // returned window explains. Machine modes route to stderr
+                // (stdout stays byte-stable); human modes inline it.
+                if let Some(cov) = group_output.coverage {
+                    let note = format!(
+                        "Coverage: {:.0}% of the query terms are explained by the top results.",
+                        cov * 100.0
+                    );
                     if machine {
                         eprintln!("{note}");
                     } else {

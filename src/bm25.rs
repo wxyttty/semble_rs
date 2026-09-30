@@ -265,6 +265,18 @@ impl Bm25Index {
         self.find_term(term).map(|record| record.len as usize)
     }
 
+    /// Highest IDF in the vocabulary: the rarity ceiling used to weight
+    /// query tokens the corpus never mentions (a concept the codebase does
+    /// not contain is the strongest evidence a wrong answer cannot cover).
+    pub fn max_idf(&self) -> Option<f64> {
+        self.terms.iter().map(|record| record.idf).fold(None, |acc: Option<f64>, x| {
+            Some(match acc {
+                Some(a) if a >= x => a,
+                _ => x,
+            })
+        })
+    }
+
     /// Lexicographically ordered vocabulary scan for fuzzy lookup. Query-side
     /// callers iterate with a length pre-filter, so returning `&str` borrows
     /// keeps this allocation-free.

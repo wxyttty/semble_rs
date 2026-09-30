@@ -810,6 +810,76 @@ pub fn fit_results_to_line_budget(
     kept
 }
 
+/// IDF-weighted query coverage: how much of the query the top results
+/// actually explain (ownmem's coverage signal, adapted to code search).
+///
+/// A confidence score answers "how sure is the ranker about this result";
+/// coverage answers a different question — "how much of the question do
+/// these results account for". A one-token symbol query has span coverage
+/// 0 or 1 with nothing between, so tokens are weighted by IDF: covering a
+/// rare term matters more than covering a common one. Coverage is computed
+/// against the top `depth` results' content and file paths (lowercased
+/// substring match, same semantics as `find_match_lines`).
+///
+/// Returns None when the query has no scorable tokens (pure CJK prose
+/// tokenizes to bigrams that rarely appear verbatim; stopword-only queries
+/// carry no signal) — absence means "not measurable", never "low".
+pub fn query_coverage(
+    query: &str,
+    results: &[SearchResult],
+    bm25_index: &Bm25Index,
+    depth: usize,
+) -> Option<f64> {
+    const STOPWORDS: &[&str] = &[
+        "how", "is", "the", "a", "an", "and", "or", "of", "in", "on", "to",
+        "for", "with", "what", "where", "which", "who", "why", "are", "was",
+        "does", "do", "did", "can", "could", "should", "would", "this",
+        "that", "these", "those", "it", "its", "by", "from", "as", "at",
+        "be", "been", "being", "has", "have", "had", "not", "but", "all",
+    ];
+    let tokens: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .filter(|w| {
+            let cleaned = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+            cleaned.len() >= 3 && !STOPWORDS.contains(&cleaned)
+        })
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_').to_string())
+        .collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    // IDF weights from the live index vocabulary; unseen tokens (typos,
+    // concepts the corpus never mentions) get the max weight — they are
+    // exactly the evidence a wrong answer cannot cover.
+    let idf = |token: &str| -> f64 {
+        bm25_index
+            .idf_of(token)
+            .unwrap_or_else(|| bm25_index.max_idf().unwrap_or(1.0))
+    };
+    let total: f64 = tokens.iter().map(|t| idf(t)).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let window: Vec<&SearchResult> = results.iter().take(depth.max(1)).collect();
+    let covered: f64 = tokens
+        .iter()
+        .filter(|token| {
+            window.iter().any(|r| {
+                let content_hit = r
+                    .chunk
+                    .content
+                    .to_lowercase()
+                    .contains(token.as_str());
+                let path_hit = r.chunk.file_path.to_lowercase().contains(token.as_str());
+                content_hit || path_hit
+            })
+        })
+        .map(|t| idf(t))
+        .sum();
+    Some(covered / total)
+}
+
 /// Sentence-level facet split of a multi-part query, ported from OCE's
 /// heuristic query planner (Python `domain/services/query_planner.py`).
 ///
@@ -956,6 +1026,65 @@ pub fn fuse_groups(groups: &[Vec<SearchResult>], top_k: usize) -> Vec<SearchResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn coverage_chunk(content: &str, path: &str) -> SearchResult {
+        SearchResult {
+            chunk: Chunk::new(content.to_string(), path.to_string(), 1, 5, None),
+            score: 1.0,
+            match_lines: vec![],
+            channels: None,
+            expansion: false,
+        }
+    }
+
+    #[test]
+    fn coverage_full_when_results_explain_the_query() {
+        let bm25 = crate::bm25::Bm25Index::build_streaming(2, |i| {
+            match i {
+                0 => vec!["retry".to_string(), "backoff".to_string(), "error".to_string()],
+                _ => vec!["cache".to_string(), "error".to_string()],
+            }
+        });
+        let results = vec![coverage_chunk(
+            "fn retry_with_backoff() { let error = ...; }",
+            "src/retry.rs",
+        )];
+        let cov = query_coverage("retry backoff", &results, &bm25, 3).unwrap();
+        assert!(cov > 0.99, "both tokens covered: {cov}");
+    }
+
+    #[test]
+    fn coverage_partial_when_one_token_uncovered() {
+        let bm25 = crate::bm25::Bm25Index::build_streaming(2, |i| {
+            match i {
+                0 => vec!["retry".to_string(), "error".to_string()],
+                _ => vec!["cache".to_string()],
+            }
+        });
+        // "backoff" never appears in the corpus -> max IDF, uncovered.
+        let results = vec![coverage_chunk("fn retry() { ... }", "src/retry.rs")];
+        let cov = query_coverage("retry backoff", &results, &bm25, 3).unwrap();
+        assert!(cov < 0.9, "uncovered rare token must dominate: {cov}");
+        assert!(cov > 0.0);
+    }
+
+    #[test]
+    fn coverage_none_for_stopword_only_queries() {
+        let bm25 = crate::bm25::Bm25Index::build_streaming(1, |_| vec!["code".to_string()]);
+        let results = vec![coverage_chunk("fn f() {}", "a.rs")];
+        assert!(query_coverage("how is the a", &results, &bm25, 3).is_none());
+    }
+
+    #[test]
+    fn coverage_counts_file_path_hits() {
+        let bm25 = crate::bm25::Bm25Index::build_streaming(1, |_| {
+            vec!["handler".to_string(), "auth".to_string()]
+        });
+        // "auth" only appears in the path, not the content.
+        let results = vec![coverage_chunk("fn handle() {}", "src/auth_handler.rs")];
+        let cov = query_coverage("auth handler", &results, &bm25, 3).unwrap();
+        assert!(cov > 0.99, "path hits count: {cov}");
+    }
 
     #[test]
     fn facets_split_on_padded_slash_and_semicolons() {
