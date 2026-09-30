@@ -310,10 +310,18 @@ pub fn tokenize(text: &str) -> Vec<String> {
     result
 }
 
-/// Tokenize a user query and add high-precision Chinese-to-code aliases.
+/// Tokenize a user query and add high-precision concept-to-code aliases.
 /// Index documents continue to use `tokenize`; aliases are query-only so
-/// English code identifiers remain unchanged while Chinese intent can reach
-/// BM25 and path-aware reranking.
+/// English code identifiers remain unchanged while concept queries (Chinese
+/// or English) can reach BM25 and path-aware reranking.
+///
+/// English phrases ("error handling", "retry logic", ...) match
+/// case-insensitively on the lowercased query, mirroring OCE's
+/// `enrich_lexical_query`: concept queries share no surface tokens with the
+/// code that implements them, so the lexical channel needs the bridge. The
+/// `latin_terms >= 3` early return stays: a query that already carries three
+/// Latin terms has its own lexical anchors and needs no projection (OCE's
+/// measured blind spot is concept-only queries, not identifier-rich ones).
 pub fn tokenize_query(text: &str) -> Vec<String> {
     let mut result = tokenize(text);
     let latin_terms = result
@@ -323,11 +331,20 @@ pub fn tokenize_query(text: &str) -> Vec<String> {
     if latin_terms >= 3 {
         return result;
     }
+    let lower = text.to_lowercase();
     for line in CJK_QUERY_ALIAS_DATA.lines() {
         let Some((phrase, aliases)) = line.split_once('\t') else {
             continue;
         };
-        if !text.contains(phrase) {
+        // CJK phrases match on the raw text (substring semantics); ASCII
+        // phrases match on the lowercased text so "Error Handling" hits the
+        // same row as "error handling" without case-folding the CJK side.
+        let matched = if phrase.is_ascii() {
+            lower.contains(phrase)
+        } else {
+            text.contains(phrase)
+        };
+        if !matched {
             continue;
         }
         for alias in aliases.split(',') {
@@ -349,11 +366,20 @@ pub fn tokenize_query(text: &str) -> Vec<String> {
 pub fn semantic_query(text: &str) -> String {
     let mut projected = text.to_string();
     let mut matched_alias = false;
+    let lower = text.to_lowercase();
     for line in CJK_QUERY_ALIAS_DATA.lines() {
         let Some((phrase, aliases)) = line.split_once('\t') else {
             continue;
         };
-        if projected.contains(phrase) {
+        // Same case policy as tokenize_query: ASCII phrases match on the
+        // lowercased text, CJK on the raw text, so English concept queries
+        // get the same projection the CJK side always had.
+        let matched = if phrase.is_ascii() {
+            lower.contains(phrase)
+        } else {
+            projected.contains(phrase)
+        };
+        if matched {
             matched_alias = true;
             projected = projected.replace(phrase, &format!(" {} ", aliases.replace(',', " ")));
         }
@@ -457,6 +483,56 @@ mod tests {
             assert!(!phrase.is_empty());
             assert!(aliases.split(',').all(|alias| !alias.is_empty()));
         }
+    }
+
+    #[test]
+    fn test_english_concept_alias_expands_query_tokens() {
+        // "error handling" shares no surface tokens with try/catch code;
+        // the alias row must bridge the lexical channel. Note the query
+        // carries only 2 Latin terms ("error", "handling") so the
+        // latin_terms>=3 early return does not fire.
+        let tokens = tokenize_query("error handling");
+        assert!(tokens.contains(&"try".to_string()));
+        assert!(tokens.contains(&"catch".to_string()));
+        assert!(tokens.contains(&"exception".to_string()));
+    }
+
+    #[test]
+    fn test_english_concept_alias_matches_case_insensitive() {
+        let tokens = tokenize_query("Error Handling");
+        assert!(tokens.contains(&"exception".to_string()));
+        let tokens = tokenize_query("Retry Logic");
+        assert!(tokens.contains(&"backoff".to_string()));
+        let tokens = tokenize_query("Connection Pool");
+        assert!(tokens.contains(&"datasource".to_string()));
+    }
+
+    #[test]
+    fn test_latin_rich_queries_skip_alias_expansion() {
+        // Three+ Latin terms already carry their own lexical anchors;
+        // the early return must keep them untouched.
+        let tokens = tokenize_query("parse_config_file with retries");
+        assert!(!tokens.contains(&"backoff".to_string()));
+        assert!(tokens.contains(&"parse_config_file".to_string()));
+    }
+
+    #[test]
+    fn test_cjk_concept_alias_expands_query_tokens() {
+        let tokens = tokenize_query("\u{9519}\u{8bef}\u{5904}\u{7406}\u{673a}\u{5236}");
+        assert!(tokens.contains(&"try".to_string()));
+        assert!(tokens.contains(&"catch".to_string()));
+        assert!(tokens.contains(&"exception".to_string()));
+        let tokens = tokenize_query("\u{91cd}\u{8bd5}\u{7b56}\u{7565}");
+        assert!(tokens.contains(&"backoff".to_string()));
+    }
+
+    #[test]
+    fn test_semantic_query_projects_english_concepts() {
+        let projected = semantic_query("error handling");
+        assert!(projected.contains("try"));
+        assert!(projected.contains("exception"));
+        // Unmatched English queries stay untouched.
+        assert_eq!(semantic_query("parse config file"), "parse config file");
     }
 
     #[test]
